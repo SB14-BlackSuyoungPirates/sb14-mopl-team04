@@ -1,0 +1,76 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(apply_patch|Edit|Write)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "TEAMAI_AGENT=codex \"$(git rev-parse --show-toplevel)/.teamai/hooks/pre-edit.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "TEAMAI_AGENT=codex \"$(git rev-parse --show-toplevel)/.teamai/hooks/send.sh\" SessionStart",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "TEAMAI_AGENT=codex \"$(git rev-parse --show-toplevel)/.teamai/hooks/send.sh\" UserPromptSubmit",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "TEAMAI_AGENT=codex \"$(git rev-parse --show-toplevel)/.teamai/hooks/send.sh\" PostToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "TEAMAI_AGENT=codex \"$(git rev-parse --show-toplevel)/.teamai/hooks/send.sh\" Stop",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "TEAMAI_AGENT=codex bash \"$(git rev-parse --show-toplevel)/.teamai/hooks/arch-stop.sh\"",
+            "timeout": 200
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "TEAMAI_AGENT=codex \"$(git rev-parse --show-toplevel)/.teamai/hooks/send.sh\" SessionEnd",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

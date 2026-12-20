@@ -1,0 +1,72 @@
+# 파이썬 실행 중 자동으로 생기는 임시 파일
+__pycache__/
+*.pyc
+
+HELP.md
+.gradle
+build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+bin/
+!**/src/main/**/bin/
+!**/src/test/**/bin/
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+### OS ###
+.DS_Store
+Thumbs.db
+desktop.ini
+
+### VS Code ###
+.vscode/
+
+### 환경 변수 ###
+.env
+.env.*
+!.env.example
+
+logs/
+.teamai/key
+.teamai/local.json
+.teamai/outbox.jsonl
+.teamai/outbox.jsonl.*
+.teamai/.outbox.lock/
+.teamai/git-state/
+.teamai/summary.log
+.teamai/overlap-watch.json
+.teamai/overlap-asked/
+.teamai/rules-state.json
+.teamai/arch-state/
+.teamai/agy-prompt/
+.teamai/backup-*/
+.teamai/hooks/__pycache__/
+.claude/settings.local.json
+.claude/worktrees/
+.teamai/models.json
+.teamai/segments/
+.teamai/agy-notice/

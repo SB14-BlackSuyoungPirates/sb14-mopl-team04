@@ -1,0 +1,282 @@
+plugins {
+    // 코드 스타일 자동 정리 (google-java-format 기준)
+    id 'com.diffplug.spotless' version '8.12.0'
+
+    id 'java'
+    id 'jacoco'
+    id 'checkstyle'   // Spotless가 못 잡는 코드 품질 문제(안 쓰는 import, 빈 catch 블록 등) 경고용
+    id 'com.github.spotbugs' version '6.5.15'  // 코드의 잠재 버그(null 오류, 리소스 누수 등) 경고용
+    id 'org.springframework.boot' version '4.2.0'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+// 코드 스타일 설정
+spotless {
+    enforceCheck = false   // ./gradlew build 시 스타일 위반해도 빌드 실패하지 않음
+    java {
+        googleJavaFormat('2.0.0').aosp()   // 구글 코드 스타일 + 들여쓰기 4칸 (팀원·CI 간 포맷 통일)
+    }
+}
+
+// checkstyle 코드 품질 경고
+// Spotless가 못 잡는 것들: 안 쓰는 import, 빈 catch 블록, 중괄호 생략, switch default·fall-through
+// 위반이 있어도 빌드는 안 막힘 — 경고로만 보여 줌
+checkstyle {
+    toolVersion = '14.5.0'
+    configFile = file("${rootDir}/config/checkstyle/checkstyle.xml")
+}
+
+// 테스트 코드는 각자 알아서 작성하기로 해서 Checkstyle 검사에서 제외 (본 코드만 검사)
+tasks.named('checkstyleTest') {
+    enabled = false
+}
+
+tasks.withType(Checkstyle).configureEach {
+    ignoreFailures = true
+    reports {
+        xml.required = true    // CI에서 PR 코멘트 생성할 때 읽는 용도
+        html.required = true   // 사람이 브라우저로 보는 용 (build/reports/checkstyle)
+    }
+}
+
+// SpotBugs 잠재 버그 검사 (Checkstyle과 동일하게 경고만 출력, 빌드 안 막힘)
+spotbugs {
+    toolVersion = '4.10.2'
+    ignoreFailures = true
+    excludeFilter = file("${rootDir}/config/spotbugs/exclude.xml")
+}
+
+// 테스트 코드는 SpotBugs 검사에서 제외 (본 코드만 검사)
+tasks.named('spotbugsTest') {
+    enabled = false
+}
+
+tasks.withType(com.github.spotbugs.snom.SpotBugsTask).configureEach {
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+group = 'com.sprint'
+version = '0.0.1-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // ── Web & Validation ──────────────────────────────
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'  // REST API 서버 (Spring MVC + 내장 Tomcat)
+    implementation 'org.springframework.boot:spring-boot-starter-validation'  // 요청 값 검증 (@NotBlank, @Valid 등)
+    implementation 'org.springframework.boot:spring-boot-starter-restclient'  // 외부 API(TMDB 등) 호출용
+
+    // ── Database & JPA ────────────────────────────────
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'  // JPA + Hibernate
+    runtimeOnly 'org.postgresql:postgresql'                                     // PostgreSQL 드라이버
+    implementation 'org.springframework.boot:spring-boot-starter-flyway'  // DB 변경 이력 관리
+    runtimeOnly 'org.flywaydb:flyway-database-postgresql'  // Flyway PostgreSQL 지원
+
+    // ── QueryDSL (동적 쿼리 + 커서 페이지네이션용) ────────
+    implementation 'io.github.openfeign.querydsl:querydsl-jpa:7.7'              // 타입 안전한 동적 쿼리
+    annotationProcessor 'io.github.openfeign.querydsl:querydsl-apt:7.7:jpa'     // 엔티티에서 Q클래스 자동 생성
+    annotationProcessor 'jakarta.annotation:jakarta.annotation-api'    // Q클래스 생성에 필요한 어노테이션
+    annotationProcessor 'jakarta.persistence:jakarta.persistence-api'  // Q클래스 생성 시 @Entity 인식용
+
+    // ── Security & 인증 ───────────────────────────────
+    implementation 'org.springframework.boot:spring-boot-starter-security'  // 인증/인가, 비밀번호 암호화 (BCrypt)
+    implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client'  // 소셜 로그인 (OAuth2, 심화)
+    implementation 'io.jsonwebtoken:jjwt-api:0.13.0'                            // JWT 토큰 생성/검증 API
+    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'     // JWT 구현체 (실행 시에만 필요)
+    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.13.0'  // JWT JSON 변환 (실행 시에만 필요)
+
+    // ── WebSocket (실시간 시청, DM) ─────────────────────
+    implementation 'org.springframework.boot:spring-boot-starter-websocket'  // WebSocket + STOMP 실시간 통신
+    implementation 'org.springframework.security:spring-security-messaging'  // WebSocket 연결·구독 시 인증/인가 (WebSocket Security)
+
+    // ── Redis & Cache (캐시는 기본, AWS ElastiCache 연동은 심화) ──
+    implementation 'org.springframework.boot:spring-boot-starter-data-redis'  // Redis 연동 (캐시, 토큰 저장 등)
+    implementation 'org.springframework.boot:spring-boot-starter-cache'  // 결과 저장·재사용 (@Cacheable)
+
+    // ── Batch (콘텐츠 수집) ─────────────────
+    implementation 'org.springframework.boot:spring-boot-starter-batch-jdbc'  // 대용량 배치 처리 (JDBC JobRepository 포함)
+
+    // ── Kafka & Elasticsearch (심화: 분산 환경, 고급 검색) ──
+    implementation 'org.springframework.boot:spring-boot-starter-kafka'  // 이벤트 발행/구독 (Kafka)
+    implementation 'org.springframework.boot:spring-boot-starter-data-elasticsearch'  // 검색 엔진 연동 (Elasticsearch)
+
+    // ── Mail (임시 비밀번호 발송) ─────────────────────────
+    implementation 'org.springframework.boot:spring-boot-starter-mail'  // 이메일 발송 (JavaMailSender)
+
+    // ── AWS S3 (프로필 이미지 등 파일 저장) ───────────────
+    implementation 'io.awspring.cloud:spring-cloud-aws-starter-s3:4.2.2'        // S3 파일 업로드/다운로드
+
+    // ── 모니터링 ───────────────────────────────────────
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'  // /actuator/health 등 서버 상태 확인
+    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'  // /actuator/prometheus 지표 노출
+
+    // ── Swagger (API 문서 자동 생성) ─────────────────────
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1'  // /swagger-ui.html API 문서 화면
+
+    // ── ShedLock (서버가 2대 이상일 때 배치 중복 실행 방지) ──
+    implementation 'org.springframework.boot:spring-boot-starter-aspectj'  // AOP(@Aspect) 기능, ShedLock이 @SchedulerLock을 처리할 때 사용
+    implementation 'net.javacrumbs.shedlock:shedlock-spring:7.12.0'  // @SchedulerLock으로 배치 잠금
+    implementation 'net.javacrumbs.shedlock:shedlock-provider-jdbc-template:7.12.0'  // 잠금을 DB 테이블에 저장
+
+    // ── 로컬 개발 편의 도구 (배포 시엔 빠짐) ────────────
+    developmentOnly 'org.springframework.boot:spring-boot-devtools'             // 코드 변경 시 자동 재시작
+    developmentOnly 'org.springframework.boot:spring-boot-docker-compose'  // 로컬 실행 시 compose.yaml 자동 인식
+
+    // ── Lombok ────────────────────────────────────────
+    compileOnly 'org.projectlombok:lombok'          // @Getter, @Builder 등 보일러플레이트 제거
+    annotationProcessor 'org.projectlombok:lombok'  // Lombok 컴파일 시 코드 생성
+
+    // ── Test ──────────────────────────────────────────
+    testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'  // Actuator 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-batch-jdbc-test'  // Batch JDBC 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-cache-test'  // 캐시 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-data-elasticsearch-test'  // Elasticsearch 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'  // @DataJpaTest 등 JPA 테스트
+    testImplementation 'org.springframework.boot:spring-boot-starter-data-redis-test'  // Redis 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-kafka-test'  // Kafka 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-mail-test'  // 메일 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-restclient-test'  // RestClient 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-oauth2-client-test'  // OAuth2 테스트
+    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'  // @WithMockUser 인증 테스트
+    testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'  // 검증 테스트 지원
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'  // MockMvc 컨트롤러 테스트
+    testImplementation 'org.springframework.boot:spring-boot-starter-websocket-test'  // WebSocket 테스트 지원
+    testCompileOnly 'org.projectlombok:lombok'  // 테스트 코드에서도 Lombok 사용
+    testAnnotationProcessor 'org.projectlombok:lombok'  // 테스트 코드의 Lombok 코드 생성
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'  // Gradle에서 JUnit5 실행에 필요
+
+    // 실제 Postgres·Kafka·Elasticsearch 컨테이너로 테스트
+    // H2 대신 실제 Postgres로 테스트 — 로컬 테스트는 통과했는데 운영에서 실패하는 걸 방지
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'  // 컨테이너를 Spring Boot에 연결
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'  // JUnit5에서 컨테이너 사용
+    testImplementation 'org.testcontainers:testcontainers-postgresql'  // 테스트용 PostgreSQL 컨테이너
+    testImplementation 'org.testcontainers:testcontainers-kafka'  // 테스트용 Kafka 컨테이너
+    testImplementation 'org.testcontainers:testcontainers-elasticsearch'  // 테스트용 Elasticsearch 컨테이너
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.5.1'  // 패키지 구조 규칙 테스트 (SB14_중급 Monew 1팀 /김예준님 추가설정)
+}
+
+tasks.named('test') {
+    // 실제 외부 서비스(TMDB, The Sports DB 등)를 부르는 테스트는 @Tag("external-api")를 붙여 평소 테스트·CI에서 제외
+    // 외부 장애·호출 한도·CI에 키 없음 같은 외부 사정으로 CI가 실패하지 않게
+    useJUnitPlatform {
+        excludeTags 'external-api', 'architecture'
+    }
+    // GitHub Actions 서버는 UTC라, 날짜를 계산하는 테스트가 로컬(한국 시간)과 다르게 동작하지 않도록 고정
+    jvmArgs '-Duser.timezone=Asia/Seoul'
+    // 메인 application.yml 위에 application-test.yml만 덮어쓰도록 test 프로파일을 켬.
+    systemProperty 'spring.profiles.active', 'test'
+    finalizedBy jacocoTestReport   // 테스트 끝나면 바로 커버리지 리포트 생성
+}
+
+// SB14_중급 Monew 1팀 / 김예준님 추가설정 - 패키지 구조 테스트 확인용
+tasks.register('archTest', Test) {
+    description = '패키지 규칙 테스트(@Tag("architecture"))만 실행합니다. 위반이 있어도 빌드는 실패하지 않습니다.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'architecture'
+    }
+    ignoreFailures = true
+}
+
+// 외부 호출 테스트(@Tag("external-api"))만 따로 실행 : ./gradlew externalTest
+tasks.register('externalTest', Test) {
+    description = '실제 외부 서비스를 호출하는 테스트(@Tag("external-api"))만 실행합니다.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'external-api'
+    }
+    jvmArgs '-Duser.timezone=Asia/Seoul'
+    systemProperty 'spring.profiles.active', 'test'
+    doFirst {
+        def envFile = rootProject.file('.env')
+        if (envFile.exists()) {
+            envFile.eachLine { line ->
+                def entry = line.trim()
+                if (entry && !entry.startsWith('#') && entry.contains('=')) {
+                    def idx = entry.indexOf('=')
+                    environment entry.substring(0, idx).trim(), entry.substring(idx + 1).trim()
+                }
+            }
+        }
+    }
+}
+
+// 테스트할 로직이 없는 코드는 커버리지 계산에서 제외 (DTO, 설정 클래스, 예외·에러 타입, 메인 클래스, QueryDSL Q클래스)
+def jacocoExcludes = [
+    '**/dto/**',
+    '**/config/**',
+    '**/exception/**',
+    '**/MoplApplication.class',
+    '**/domain/Q*.class',
+    '**/entity/Q*.class',
+]
+
+// 테스트 커버리지 관련 설정
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+        html.required = true
+        csv.required = false
+    }
+    afterEvaluate {
+        classDirectories.setFrom(files(classDirectories.files.collect {
+            fileTree(dir: it, exclude: jacocoExcludes)
+        }))
+    }
+}
+
+// 커버리지 80% 강제(jacocoTestCoverageVerification)는 아직 넣지 않음 — 테스트가 80%를 넘긴 뒤 별도 이슈로 추가
+
+// 팀원 클론 시 pre-commit hook 설치 (.githooks의 commit-msg 등도 함께 복사)
+tasks.register('installGitHooks', Copy) {
+    description = '팀원 클론 시 pre-commit 및 .githooks의 hook들을 .git/hooks에 설치합니다.'
+    from "$rootDir/scripts/pre-commit"
+    from "$rootDir/.githooks"
+    into "$rootDir/.git/hooks"
+    filePermissions {
+        unix("0755")
+    }
+}
+
+// 팀원 클론 시 인텔리제이 코드 스타일(들여쓰기 4칸) 자동 설정
+tasks.register('installIntellijCodeStyle', Copy) {
+    description = '팀원 클론 시 인텔리제이 코드 스타일(들여쓰기 4칸)을 자동으로 설정합니다.'
+    from "$rootDir/config/intellij/codeStyles"
+    into "$rootDir/.idea/codeStyles"
+}
+
+// 프로젝트를 열 때(Gradle sync) 바로 설치 — 팀원은 프로젝트를 열기만 해도 훅/코드 스타일이 깔림
+def isCI = System.getenv('CI') != null
+def runFromGitHook = System.getenv('MOPL_GIT_HOOK') != null
+if (!runFromGitHook && file("$rootDir/.git/hooks").exists()) {
+    copy {
+        from "$rootDir/scripts/pre-commit"
+        from "$rootDir/.githooks"
+        into "$rootDir/.git/hooks"
+        filePermissions {
+            unix("0755")
+        }
+    }
+    if (!isCI) {
+        copy {
+            from "$rootDir/config/intellij/codeStyles"
+            into "$rootDir/.idea/codeStyles"
+        }
+    }
+}

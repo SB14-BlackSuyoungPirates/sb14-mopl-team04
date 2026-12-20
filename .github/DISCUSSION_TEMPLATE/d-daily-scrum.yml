@@ -1,0 +1,60 @@
+title: "제목을 수정하지 않으면 자동 제목으로 채워집니다."
+labels: ["scrum:데일리스크럼"]
+body:
+  - type: dropdown
+    id: meeting_type
+    attributes:
+      label: 📌 회의 종류
+      description: 올리면 제목이 "[날짜(요일)] 회의 종류"로 바뀌고, 회의 종류 라벨이 붙습니다.
+      options:
+        - 데일리 스크럼
+        - 팀 미팅
+      default: 0
+    validations:
+      required: false
+  - type: input
+    id: date
+    attributes:
+      label: 📆 회의 날짜(요일) · 회의 시간
+      description: '비워두면 이 글을 올린 날짜·시간이 채워집니다. 다른 날짜로 기록하려면 "26.12.14"처럼 적어주세요.'
+    validations:
+      required: false
+  - type: dropdown
+    id: participants
+    attributes:
+      label: 😄 참여자 목록
+      description: 여러 명 고를 수 있어요.
+      multiple: true
+      options:
+        - 김양현
+        - 김세중
+        - 김수영
+        - 신상엽
+        - 이승현
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: ⚠️ 특이사항
+      description: 불참자, 다음 일정 조정 등. 없으면 비워두세요.
+    validations:
+      required: false
+  - type: textarea
+    id: comment_template
+    attributes:
+      label: 📝 댓글 양식 (복사해서 쓰세요)
+      description: 글이 올라간 뒤 이 양식을 복사해서 각자 댓글로 남겨 주세요. 그대로 두면 됩니다.
+      value: |
+        ```markdown
+        **1. 한 것**
+        -
+
+        **2. 할 것**
+        -
+
+        **3. 기타 사항** (막히는 점, 도움이 필요한 점, 팀에 공유할 점 등)
+        -
+        ```
+    validations:
+      required: false

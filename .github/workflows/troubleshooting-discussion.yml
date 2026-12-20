@@ -1,0 +1,100 @@
+name: "[디스커션] 트러블슈팅 자동 작성"
+on:
+  issues:
+    types: [closed, labeled]
+  pull_request:
+    types: [closed, labeled]
+  discussion:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  discussions: write
+
+jobs:
+  sync:
+    if: >-
+      (github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'fix:수정')
+        && github.event.issue.state_reason != 'not_planned'
+        && (github.event.action == 'closed' || startsWith(github.event.label.name, 'resync')))
+      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'fix:수정')
+        && ((github.event.action == 'closed' && github.event.pull_request.merged == true)
+            || (github.event.action == 'labeled' && startsWith(github.event.label.name, 'resync'))))
+      || (github.event_name == 'discussion' && startsWith(github.event.label.name, 'resync')
+        && contains(github.event.discussion.category.name, 'Troubleshooting'))
+    concurrency:
+      group: troubleshooting-discussion
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: 이슈·PR 내용 모으기
+        id: prepare
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { prepare } = require('./.github/scripts/troubleshooting-discussion.js');
+            await prepare({ github, context, core });
+
+      - name: 카드 메타데이터 안전 보관 (Claude 실행 전 격리)
+        if: steps.prepare.outputs.is_team_member == 'true' && steps.prepare.outputs.need_write == 'true'
+        run: |
+          mv ts-cards.json "${{ runner.temp }}/ts-cards.json"
+
+      - name: Claude로 트러블슈팅 기록 요약
+        if: steps.prepare.outputs.is_team_member == 'true' && steps.prepare.outputs.need_write == 'true' && env.HAS_CLAUDE_TOKEN == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: anthropics/claude-code-action/base-action@f27be6b65a4652f08a2ba3cff79114829b588967 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: 저장소 루트의 ts-context.md를 읽고, 그 안의 안내대로 ts-written.json 파일 하나만 작성해 주세요.
+          # Claude 규칙상 절대경로(//)와 Edit(Write 포함)이 필요함
+          claude_args: '--allowedTools "Read(/${{ github.workspace }}/ts-context.md),Edit(/${{ github.workspace }}/ts-written.json),Write(/${{ github.workspace }}/ts-written.json)"'
+
+      - name: AI 요약 결과 안전 보관
+        if: steps.prepare.outputs.is_team_member == 'true' && steps.prepare.outputs.need_write == 'true'
+        run: |
+          if [ -f ts-written.json ]; then
+            cp ts-written.json "${{ runner.temp }}/ts-written.json"
+          fi
+
+      - name: 깨끗한 스크립트 재체크아웃 (스크립트 변조 방지)
+        if: steps.prepare.outputs.is_team_member == 'true' && steps.prepare.outputs.need_write == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          clean: true
+          persist-credentials: false
+
+      - name: 봇 토큰 만들기
+        id: bot
+        if: steps.prepare.outputs.is_team_member == 'true' && steps.prepare.outputs.need_write == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.DISCUSSION_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DISCUSSION_BOT_PRIVATE_KEY }}
+          permission-discussions: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      - name: 디스커션에 쓰기
+        if: steps.prepare.outputs.is_team_member == 'true' && steps.prepare.outputs.need_write == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TS_CARDS_PATH: ${{ runner.temp }}/ts-cards.json
+          TS_WRITTEN_PATH: ${{ runner.temp }}/ts-written.json
+        with:
+          github-token: ${{ steps.bot.outputs.token }}
+          script: |
+            const { write } = require('./.github/scripts/troubleshooting-discussion.js');
+            await write({ github, context, core });

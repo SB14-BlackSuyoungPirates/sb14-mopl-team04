@@ -1,0 +1,109 @@
+name: "[PR] 도메인 라벨 부착"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  issues: read
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 도메인 라벨 하나 붙이기
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const DOMAINS = {
+              auth: 'auth:인증',
+              user: 'user:사용자',
+              content: 'content:콘텐츠',
+              playlist: 'playlist:플레이리스트',
+              review: 'review:리뷰',
+              follow: 'follow:팔로우',
+              dm: 'dm:DM',
+              notification: 'notification:알림',
+              watch: 'watch:시청',
+            };
+            // 바뀐 파일 수가 같은 도메인이 여러 개면 PR 작성자의 대표 도메인을 우선 선택함
+            const OWNERS = {
+              'Hanna-log': 'auth',
+              yyy2724: 'content',
+              'SB-14-KSJ': 'watch',
+              'Smil-limS': 'playlist',
+              Ssu126: 'review',
+            };
+            const COMMON = 'common:공통';
+            const pr = context.payload.pull_request;
+            const labelNames = (labels) => labels.map((l) => (typeof l === 'string' ? l : l.name));
+
+            const { data: current } = await github.rest.issues.get({ ...context.repo, issue_number: pr.number });
+            const labels = labelNames(current.labels);
+            if (labels.some((l) => Object.values(DOMAINS).includes(l))) {
+              core.info('이미 도메인 라벨이 있어서 그대로 둬요');
+              return;
+            }
+            if (labels.includes(COMMON)) {
+              core.info('공통 작업 PR이라 도메인 라벨을 붙이지 않아요');
+              return;
+            }
+
+            // 모플 브랜치 규칙: {타입}/{도메인}-{이슈번호}-{키워드} 또는 {타입}/{이슈번호}-{키워드}
+            const branchMatch = pr.head.ref.match(/^[a-z]+\/(?:([a-z]+)-)?(\d+)-/);
+            const branchDomain = branchMatch && DOMAINS[branchMatch[1]] ? branchMatch[1] : null;
+            const branchIssue = branchMatch ? branchMatch[2] : null;
+
+            if (branchIssue) {
+              try {
+                const { data: issue } = await github.rest.issues.get({ ...context.repo, issue_number: Number(branchIssue) });
+                if (labelNames(issue.labels).includes(COMMON)) {
+                  core.info(`이슈 #${branchIssue}가 공통 작업이라 도메인 라벨을 붙이지 않아요`);
+                  return;
+                }
+              } catch (e) {
+                core.info(`이슈 #${branchIssue}를 찾지 못했어요: ${e.message}`);
+              }
+            }
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo,
+              pull_number: pr.number,
+              per_page: 100,
+            });
+            const count = {};
+            for (const { filename } of files) {
+              const parts = filename.split('/');
+              if (parts[0] !== 'src') continue;
+              for (const d of new Set(parts.slice(1, -1).filter((p) => DOMAINS[p]))) {
+                count[d] = (count[d] || 0) + 1;
+              }
+            }
+
+            const top = Math.max(0, ...Object.values(count));
+            let pick = null;
+            if (top > 0) {
+              const tied = Object.keys(count).filter((d) => count[d] === top);
+              const author = OWNERS[pr.user.login];
+              pick = tied.length === 1
+                ? tied[0]
+                : (branchDomain && tied.includes(branchDomain))
+                  ? branchDomain
+                  : (author && tied.includes(author))
+                    ? author
+                    : null;
+              if (!pick) {
+                core.info(`바뀐 파일 수가 같은 도메인이 여러 개라 붙이지 않아요: ${tied.join(', ')}`);
+                return;
+              }
+            } else if (branchDomain) {
+              pick = branchDomain;
+            } else {
+              core.info('도메인 폴더·브랜치 도메인이 없어 라벨을 붙이지 않아요');
+              return;
+            }
+
+            await github.rest.issues.addLabels({ ...context.repo, issue_number: pr.number, labels: [DOMAINS[pick]] });
+            core.info(`${DOMAINS[pick]} 라벨을 붙였어요 (바뀐 파일 ${top}개)`);

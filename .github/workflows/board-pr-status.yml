@@ -1,0 +1,166 @@
+name: "[보드] PR 상태 자동 이동"
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
+  issues:
+    types: [closed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+concurrency:
+  group: board-pr-status-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  move:
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 보드 상태 옮기기
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROJECTS_PAT: ${{ secrets.PROJECTS_PAT }}
+        with:
+          script: |
+            // test 저장소 → :: Test Project :: (#5), 메인 저장소 → :: Team04_Mopl_Project :: (#1)
+            const BOARD = context.repo.repo === 'test'
+              ? {
+                  projectId: 'PVT_kwDOFSsiUc4BtIXj',
+                  statusFieldId: 'PVTSSF_lADOFSsiUc4BtIXjzhrTRYU',
+                  status: {
+                    inProgress: { id: '47fc9ee4', name: 'In progress (진행중)' },
+                    review: { id: 'fb218eaa', name: 'PR (코드 리뷰 중)' },
+                    done: { id: '98236657', name: 'Done (완료)' },
+                    closed: { id: '15332e80', name: 'Closed (취소)' },
+                  },
+                }
+              : {
+                  projectId: 'PVT_kwDOFSsiUc4BrFpi',
+                  statusFieldId: 'PVTSSF_lADOFSsiUc4BrFpizhpZ5IE',
+                  status: {
+                    inProgress: { id: '71ed9b1b', name: 'In progress (진행중)' },
+                    review: { id: '47fc9ee4', name: 'PR (코드 리뷰 중)' },
+                    done: { id: '98236657', name: 'Done (완료)' },
+                    closed: { id: '32d41be4', name: 'Closed (취소)' },
+                  },
+                };
+            const PROJECT_ID = BOARD.projectId;
+            const STATUS_FIELD_ID = BOARD.statusFieldId;
+            const STATUS = BOARD.status;
+
+            if (!process.env.PROJECTS_PAT) {
+              core.warning('PROJECTS_PAT이 없어 보드 상태를 옮기지 않습니다.');
+              return;
+            }
+            const board = {
+              graphql: async (query, variables) => {
+                const res = await fetch('https://api.github.com/graphql', {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `bearer ${process.env.PROJECTS_PAT}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({ query, variables }),
+                });
+                const json = await res.json();
+                if (!res.ok || json.errors) {
+                  throw new Error(`보드 API 실패 (${res.status}): ${JSON.stringify(json.errors || json)}`);
+                }
+                return json.data;
+              },
+            };
+
+            const setStatus = async (contentId, status, label) => {
+              const added = await board.graphql(
+                `mutation($project: ID!, $content: ID!) {
+                  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
+                }`,
+                { project: PROJECT_ID, content: contentId },
+              );
+              const itemId = added.addProjectV2ItemById.item.id;
+              await board.graphql(
+                `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+                  updateProjectV2ItemFieldValue(input: {
+                    projectId: $project, itemId: $item, fieldId: $field,
+                    value: { singleSelectOptionId: $option }
+                  }) { projectV2Item { id } }
+                }`,
+                { project: PROJECT_ID, item: itemId, field: STATUS_FIELD_ID, option: status.id },
+              );
+              core.info(`${label} → ${status.name}`);
+            };
+
+            if (context.eventName === 'issues') {
+              const issue = context.payload.issue;
+              if (issue.pull_request) return;
+              if (issue.state_reason === 'not_planned') {
+                await setStatus(issue.node_id, STATUS.closed, `이슈 #${issue.number}`);
+              } else if (issue.state_reason === 'completed') {
+                await setStatus(issue.node_id, STATUS.done, `이슈 #${issue.number}`);
+              }
+              return;
+            }
+
+            const pr = context.payload.pull_request;
+            const action = context.payload.action;
+            if (action === 'closed' && pr.merged) return;
+            if (action === 'edited' && (pr.state !== 'open' || !context.payload.changes?.body)) return;
+
+            let prStatus;
+            let issueStatus;
+            if (action === 'closed') {
+              prStatus = STATUS.closed;
+              issueStatus = STATUS.inProgress;
+            } else if (pr.draft) {
+              prStatus = STATUS.inProgress;
+              issueStatus = STATUS.inProgress;
+            } else {
+              prStatus = STATUS.review;
+              issueStatus = STATUS.review;
+            }
+
+            await setStatus(pr.node_id, prStatus, `PR #${pr.number}`);
+
+            const result = await github.graphql(
+              `query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    closingIssuesReferences(first: 10) { nodes { number id state } }
+                  }
+                }
+              }`,
+              { owner: context.repo.owner, repo: context.repo.repo, number: pr.number },
+            );
+            const issues = new Map(
+              result.repository.pullRequest.closingIssuesReferences.nodes.map((i) => [i.number, i]),
+            );
+
+            // 모플 브랜치 규칙: {타입}/{도메인}-{이슈번호}-{키워드} 또는 {타입}/{이슈번호}-{키워드}
+            const branchMatch = pr.head.ref.match(/^[a-z]+\/(?:[a-z]+-)?(\d+)-/);
+            if (branchMatch && !issues.has(Number(branchMatch[1]))) {
+              try {
+                const { data } = await github.rest.issues.get({
+                  ...context.repo,
+                  issue_number: Number(branchMatch[1]),
+                });
+                if (!data.pull_request) {
+                  issues.set(data.number, {
+                    number: data.number,
+                    id: data.node_id,
+                    state: data.state.toUpperCase(),
+                  });
+                }
+              } catch (e) {
+                core.info(`브랜치의 이슈 #${branchMatch[1]}를 찾지 못했습니다: ${e.message}`);
+              }
+            }
+
+            for (const issue of issues.values()) {
+              if (issue.state !== 'OPEN') continue;
+              await setStatus(issue.id, issueStatus, `이슈 #${issue.number}`);
+            }

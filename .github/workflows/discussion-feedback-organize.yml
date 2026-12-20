@@ -1,0 +1,65 @@
+name: "[디스커션] 멘토링·피드백 정리"
+
+on:
+  discussion:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  organize:
+    if: >-
+      github.event.discussion.category.slug == 'i-instructor-feedback' ||
+      github.event.discussion.category.slug == 'h-mentoring'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts/feedback-discussion.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: 봇 토큰 만들기
+        id: bot
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.DISCUSSION_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DISCUSSION_BOT_PRIVATE_KEY }}
+          permission-discussions: write
+
+      - name: 자동 제목·빈 일시·구분선 정리
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ steps.bot.outputs.token }}
+          script: |
+            const { formatDiscussion } = require('./.github/scripts/feedback-discussion.js');
+            const discussion = context.payload.discussion;
+            const result = formatDiscussion({
+              categorySlug: discussion.category.slug,
+              currentTitle: discussion.title,
+              body: discussion.body,
+              createdAt: discussion.created_at,
+            });
+
+            if (!result.titleChanged && !result.bodyChanged) {
+              core.info('제목·일시·구분선이 이미 정리돼 있어 건너뜁니다.');
+              return;
+            }
+
+            const input = { discussionId: discussion.node_id };
+            if (result.titleChanged) input.title = result.title;
+            if (result.bodyChanged) input.body = result.body;
+
+            await github.graphql(
+              `mutation($input: UpdateDiscussionInput!) {
+                updateDiscussion(input: $input) {
+                  discussion { id title }
+                }
+              }`,
+              { input },
+            );
+
+            if (result.titleChanged) core.info(`제목 정리: ${result.title}`);
+            if (result.bodyChanged) core.info('빈 일시 자동 채우기 및 구분선 정리 완료');

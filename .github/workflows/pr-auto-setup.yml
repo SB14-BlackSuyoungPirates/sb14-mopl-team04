@@ -1,0 +1,155 @@
+name: "[PR] 담당자·라벨·이슈연결·마일스톤 설정"
+
+# PR이 열리거나 고쳐지면
+# 1) 담당자를 작성자로 지정 (열릴 때)
+# 2) 제목의 타입(feat:·feat(user):·[Feat] 등)에 맞는 라벨을 붙임 — 타입을 바꾸면 타입 라벨만 교체, 다른 라벨은 그대로
+# 3) 본문에 이슈 연결(Closes #번호)이 없으면 브랜치 이름의 이슈 번호로 넣어 줌 (main으로 가는 PR은 제외)
+# 4) 마일스톤이 비어 있으면 연결 이슈 마일스톤을 복사하거나 기본 마일스톤을 자동 지정 (열릴 때)
+# 이슈 마감일은 issue-auto-setup.yml이 이슈가 닫힐 때 처리함
+
+on:
+  pull_request:
+    types: [opened, edited, ready_for_review]
+
+permissions: {}
+
+jobs:
+  auto-setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pr-auto-setup-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: 담당자를 작성자로 지정
+        if: github.event.action == 'opened'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await github.rest.issues.addAssignees({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              assignees: [context.payload.pull_request.user.login],
+            });
+
+      - name: 제목의 타입으로 라벨 자동 설정(교체)
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+            });
+            const title = pr.title || '';
+            // 원본 형식("feat: 설명", "feat(user) : 설명", "f; 설명")과 변환된 형식("✨ [Feat] : 설명") 둘 다 인식
+            const raw = title.match(/^\s*(\w+)(?:\([a-z,]+\))?\s*[:;]/);
+            const bracket = title.match(/^[^\w\[]*\[([A-Za-z]+)\]\s*:/);
+            const branchType = (pr.head.ref.match(/^([a-z]+)\//) || [])[1];
+            const type = (raw ? raw[1] : bracket ? bracket[1] : branchType || '').toLowerCase();
+            if (!type) return;
+
+            const typeToLabel = {
+              feat: 'feat:기능', f: 'feat:기능',
+              fix: 'fix:수정', x: 'fix:수정',
+              refactor: 'refactor:개선', r: 'refactor:개선',
+              docs: 'docs:문서', d: 'docs:문서',
+              chore: 'chore:설정', c: 'chore:설정',
+              test: 'test:테스트', t: 'test:테스트',
+              deploy: 'deploy:배포', dp: 'deploy:배포', y: 'deploy:배포',
+              workflow: 'workflow:워크플로', w: 'workflow:워크플로',
+            };
+            const typeLabels = new Set(Object.values(typeToLabel));
+            const target = typeToLabel[type];
+            if (!target) return;
+
+            const current = pr.labels.map(l => l.name);
+
+            // 타입 라벨끼리만 정리 — common/urgent/도메인 등 다른 라벨은 안 건드림
+            const stale = current.filter(l => typeLabels.has(l) && l !== target);
+            for (const name of stale) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  name,
+                });
+              } catch (e) {
+                if (e.status !== 404) throw e;
+              }
+            }
+
+            if (!current.includes(target)) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                labels: [target],
+              });
+            }
+
+      - name: PR 본문에 이슈 연결 자동 추가
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+            });
+            if (pr.base.ref === 'main') return;   // develop → main 릴리스 PR은 이슈 하나에 묶이지 않음
+
+            const body = pr.body || '';
+            if (/\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+/i.test(body)) return;   // 이미 연결됨
+
+            // 모플 브랜치 규칙: {타입}/{도메인}-{이슈번호}-{키워드} 또는 {타입}/{이슈번호}-{키워드}
+            const issueNumber = (pr.head.ref.match(/^[a-z]+\/(?:[a-z]+-)?(\d+)-/) || [])[1];
+            if (!issueNumber) {
+              core.warning(`브랜치 이름(${pr.head.ref})에 이슈 번호가 없어 이슈 연결을 넣지 못했습니다. PR 본문에 "Closes #번호"를 직접 적어 주세요.`);
+              return;
+            }
+
+            // PR 템플릿의 빈 자리("Closes #" 또는 "- close #이슈번호")를 자동으로 채움
+            const closesPlaceholder = /^Closes #[ \t]*$/m;
+            const legacyPlaceholder = /^- close #이슈번호[ \t]*$/m;
+            let newBody;
+            if (closesPlaceholder.test(body)) {
+              newBody = body.replace(closesPlaceholder, `Closes #${issueNumber}`);
+            } else if (legacyPlaceholder.test(body)) {
+              newBody = body.replace(legacyPlaceholder, `- close #${issueNumber}`);
+            } else {
+              newBody = `Closes #${issueNumber}\n\n${body}`;
+            }
+
+            await github.rest.pulls.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+              body: newBody,
+            });
+            console.log(`PR 본문에 "Closes #${issueNumber}"을 넣었습니다.`);
+
+      - name: 마일스톤 스크립트 체크아웃
+        if: ${{ !cancelled() && github.event.action == 'opened' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: PR 마일스톤 자동 설정 (연결 이슈 복사 또는 기본 마일스톤)
+        if: ${{ !cancelled() && github.event.action == 'opened' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DEFAULT_MILESTONE: ${{ vars.DEFAULT_MILESTONE }}
+        with:
+          script: |
+            const { syncPrMilestone } = require('./.github/scripts/issue-triage.js');
+            await syncPrMilestone({ github, context, core });

@@ -1,0 +1,140 @@
+name: "[디스커션] 데일리 스크럼 정리"
+
+on:
+  discussion:
+    types: [created]
+
+permissions:
+  contents: read
+
+env:
+  PLACEHOLDER_TITLE: "제목을 수정하지 않으면 자동 제목으로 채워집니다."
+
+jobs:
+  organize:
+    if: github.event.discussion.category.slug == 'd-daily-scrum'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: 봇 토큰 만들기
+        id: bot
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.DISCUSSION_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DISCUSSION_BOT_PRIVATE_KEY }}
+          permission-discussions: write
+          permission-issues: read
+
+      - name: 디스커션 본문에서 회의 종류·날짜 추출
+        id: fields
+        env:
+          BODY: ${{ github.event.discussion.body }}
+        run: |
+          RESULT=$(printf '%s' "$BODY" | bash .github/scripts/extract-meeting-fields.sh)
+          {
+            echo "date_override=$(echo "$RESULT" | jq -r '.date_override')"
+            echo "meeting_type=$(echo "$RESULT" | jq -r '.meeting_type')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 자동 제목 정하기
+        id: title
+        env:
+          CURRENT_TITLE: ${{ github.event.discussion.title }}
+          CREATED_AT: ${{ github.event.discussion.created_at }}
+          DATE_OVERRIDE: ${{ steps.fields.outputs.date_override }}
+          MEETING_TYPE: ${{ steps.fields.outputs.meeting_type }}
+        run: |
+          RESULT=$(bash .github/scripts/build-meeting-title.sh)
+          AUTO_TITLE=$(echo "$RESULT" | jq -r '.title')
+          AUTO_PATTERN='^\[[0-9]{2}[.-]?[0-9]{2}[.-]?[0-9]{2}\([^)]+\)\]( (데일리 스크럼|팀 미팅))?$'
+          CURRENT=$(printf '%s' "$CURRENT_TITLE" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+          if [[ "$CURRENT" == "$PLACEHOLDER_TITLE" || "$CURRENT" =~ $AUTO_PATTERN ]]; then
+            TITLE="$AUTO_TITLE"
+          else
+            TITLE="$CURRENT"
+          fi
+          {
+            echo "title=$TITLE"
+            echo "rename=$([[ "$TITLE" != "$CURRENT_TITLE" ]] && echo true || echo false)"
+            echo "date_label=$(echo "$RESULT" | jq -r '.date_label')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 디스커션 제목을 자동 제목으로 바꾸기
+        if: steps.title.outputs.rename == 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          DISCUSSION_NODE_ID: ${{ github.event.discussion.node_id }}
+          TITLE: ${{ steps.title.outputs.title }}
+        run: |
+          gh api graphql -f query='
+            mutation($discussionId: ID!, $title: String!) {
+              updateDiscussion(input: {discussionId: $discussionId, title: $title}) {
+                discussion { id }
+              }
+            }' \
+            -f discussionId="$DISCUSSION_NODE_ID" \
+            -f title="$TITLE"
+
+      - name: 비워 둔 날짜 칸 채우고 칸 사이 구분선 넣기
+        if: ${{ !cancelled() && steps.title.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          DISCUSSION_NODE_ID: ${{ github.event.discussion.node_id }}
+          BODY: ${{ github.event.discussion.body }}
+          DATE_LABEL: ${{ steps.title.outputs.date_label }}
+          CREATED_AT: ${{ github.event.discussion.created_at }}
+        run: |
+          FILL_LABEL="$DATE_LABEL $(TZ=Asia/Seoul date -d "$CREATED_AT" +%H:%M)"
+          FILLED=$(printf '%s' "$BODY" | DATE_LABEL="$FILL_LABEL" bash .github/scripts/fill-date-field.sh)
+          NEW_BODY=$(printf '%s' "${FILLED:-$BODY}" | bash .github/scripts/add-dividers.sh)
+          if [[ "$NEW_BODY" == "$(printf '%s' "$BODY" | tr -d '\r')" ]]; then
+            echo "날짜 칸이 채워져 있고 구분선도 있어 건너뜁니다."
+            exit 0
+          fi
+          gh api graphql -f query='
+            mutation($discussionId: ID!, $body: String!) {
+              updateDiscussion(input: {discussionId: $discussionId, body: $body}) { discussion { id } }
+            }' -f discussionId="$DISCUSSION_NODE_ID" -f body="$NEW_BODY"
+
+      - name: 디스커션에 회의 종류 라벨 붙이기
+        if: ${{ !cancelled() && steps.title.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          DISCUSSION_NODE_ID: ${{ github.event.discussion.node_id }}
+          MEETING_TYPE: ${{ steps.fields.outputs.meeting_type }}
+        run: |
+          case "$MEETING_TYPE" in
+            "팀 미팅") LABEL_NAME="meeting:팀미팅" ;;
+            *) LABEL_NAME="scrum:데일리스크럼" ;;
+          esac
+          LABEL_ID=$(gh api graphql -f query='
+            query($owner: String!, $repo: String!, $name: String!) {
+              repository(owner: $owner, name: $repo) { label(name: $name) { id } }
+            }' -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" -f name="$LABEL_NAME" \
+            --jq '.data.repository.label.id // empty')
+          if [[ -z "$LABEL_ID" ]]; then
+            echo "::error::$LABEL_NAME 라벨이 저장소에 없습니다."
+            exit 1
+          fi
+          gh api graphql -f query='
+            mutation($labelableId: ID!, $labelIds: [ID!]!) {
+              addLabelsToLabelable(input: {labelableId: $labelableId, labelIds: $labelIds}) { clientMutationId }
+            }' -f labelableId="$DISCUSSION_NODE_ID" -f labelIds[]="$LABEL_ID"
+
+          if [[ "$LABEL_NAME" != "scrum:데일리스크럼" ]]; then
+            SCRUM_ID=$(gh api graphql -f query='
+              query($owner: String!, $repo: String!) {
+                repository(owner: $owner, name: $repo) { label(name: "scrum:데일리스크럼") { id } }
+              }' -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" --jq '.data.repository.label.id // empty')
+            if [[ -n "$SCRUM_ID" ]]; then
+              gh api graphql -f query='
+                mutation($labelableId: ID!, $labelIds: [ID!]!) {
+                  removeLabelsFromLabelable(input: {labelableId: $labelableId, labelIds: $labelIds}) { clientMutationId }
+                }' -f labelableId="$DISCUSSION_NODE_ID" -f labelIds[]="$SCRUM_ID"
+            fi
+          fi

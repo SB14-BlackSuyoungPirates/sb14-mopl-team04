@@ -1,0 +1,71 @@
+title: "제목을 수정하지 않으면 작성일자 기준으로 [26.1N.NN(요일)] 강사님 피드백 자동제목으로 채워집니다."
+labels: ["feedback:피드백"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 강사님 피드백
+        류충모 주강사님께 질문하고 받은 피드백을 정리하는 곳입니다.
+        - 제목을 그대로 두면 `[날짜(요일)] 강사님 피드백`으로 자동 변환됩니다.
+        - 제목에 주제만 적으면(예: `일반 머지 vs 스쿼시 머지`) `[날짜(요일)] 강사님 피드백 : 주제`로 자동 완성됩니다.
+        - 일시를 비워 두면 글 작성 일자·시간(KST)이 자동으로 채워집니다.
+  - type: input
+    id: instructor
+    attributes:
+      label: 🧑‍🏫 강사님
+      description: 기본값(류충모 주강사님) 그대로 두시거나, 다른 분께 받은 피드백이면 수정해 주세요.
+      value: "류충모 주강사님"
+    validations:
+      required: true
+  - type: input
+    id: datetime
+    attributes:
+      label: 📆 일시
+      description: '비워 두면 글 작성 일자·시간(예: 2026-12-16 (수) 22:05)이 자동으로 채워집니다. 다른 날짜면 "2026-12-16 (수) 15:00" 또는 "26.12.16 15:00"처럼 적어 주세요.'
+      placeholder: "비워 두면 작성 일자·시간 자동 입력"
+    validations:
+      required: false
+  - type: dropdown
+    id: questioners
+    attributes:
+      label: 🙋 질문자
+      description: 질문한 팀원을 골라 주세요. (복수 선택 가능 · 선택 사항)
+      multiple: true
+      options:
+        - 팀원 전원 (5명)
+        - 김양현
+        - 김세중
+        - 김수영
+        - 신상엽
+        - 이승현
+    validations:
+      required: false
+  - type: dropdown
+    id: participants
+    attributes:
+      label: 😄 참여자
+      description: 함께 들은 팀원을 골라 주세요. (복수 선택 가능 · 선택 사항)
+      multiple: true
+      options:
+        - 팀원 전원 (5명)
+        - 김양현
+        - 김세중
+        - 김수영
+        - 신상엽
+        - 이승현
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: ⚠️ 특이사항
+      description: "불참자나 참고 배경 등이 있으면 적어 주세요. 없으면 비워 두세요."
+    validations:
+      required: false
+  - type: textarea
+    id: content
+    attributes:
+      label: 📝 내용
+      description: 논의 배경, 강사님 피드백, 결정 사항·반영할 것 등을 자유롭게 적어 주세요.
+    validations:
+      required: false

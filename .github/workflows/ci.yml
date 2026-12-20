@@ -1,0 +1,303 @@
+name: "CI · 빌드 · 테스트 · 커버리지"
+
+on:
+  # 모든 PR에서 CI 실행 (문서·정적 파일만 변경 시 빌드 생략 후 통과 처리)
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [develop]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: 코드 변경 여부 확인 (문서·프론트 정적 파일만 바뀐 PR이면 빌드 생략)
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FILES=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') || {
+            echo "::warning::PR 변경 파일 목록을 가져오지 못해 빌드를 그대로 실행합니다."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          CODE_FILES=$(printf '%s\n' "$FILES" | grep -vE '\.md$|^docs/|^src/main/resources/static/' || true)
+          if [ -n "$CODE_FILES" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::문서·프론트 정적 파일만 바뀐 PR이라 빌드를 건너뜁니다. 필수 체크는 통과로 표시됩니다."
+          fi
+
+  build:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.code == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: JDK 25 설정
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Gradle 실행 권한 부여
+        run: chmod +x gradlew
+
+      # SQL 없이 엔티티만 수정 시 로컬·운영 테이블 불일치로 배포 실패. 테스트로 PR 단계에서 검출함.
+      - name: 빌드 및 테스트 (Flyway SQL과 엔티티 일치 검사 포함)
+        run: ./gradlew build
+
+      - name: 실패한 테스트 이름 표시
+        id: junit
+        if: ${{ !cancelled() }}
+        uses: mikepenz/action-junit-report@6ef3fdcfcd5f0b5d14df3e659ef19b8c6820f93d # v6.6.1
+        with:
+          report_paths: 'build/test-results/test/TEST-*.xml'
+          check_name: '테스트 결과'
+          include_passed: false
+          detailed_summary: true
+
+      - name: 테스트 결과 알림 댓글 (PR당 1개, 수정 방식)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.junit.outputs.total != '' && steps.junit.outputs.total != '0' }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          FAILED: ${{ steps.junit.outputs.failed }}
+          TOTAL: ${{ steps.junit.outputs.total }}
+          DETAIL: ${{ steps.junit.outputs.detailed_summary }}
+          REPORT_URL: ${{ steps.junit.outputs.report_url }}
+        with:
+          script: |
+            const { upsertNotice } = require('./.github/scripts/pr-notice.js');
+            const failed = Number(process.env.FAILED || 0);
+            await upsertNotice({ github, context }, {
+              marker: '<!-- test-result-notice -->',
+              problem: failed > 0,
+              problemBody: [
+                `### ❌ 테스트 실패 ${failed}건 (전체 ${process.env.TOTAL}개)`,
+                '',
+                process.env.DETAIL || '',
+                '',
+                `[자세히 보기](${process.env.REPORT_URL})`,
+              ].join('\n'),
+              okBody: `### ✅ 테스트 모두 통과 (전체 ${process.env.TOTAL}개)`,
+            });
+
+      - name: 테스트 커버리지 알림 댓글 (본 코드가 바뀐 PR만)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        with:
+          script: |
+            const { coverageNotice } = require('./.github/scripts/pr-notice.js');
+            await coverageNotice({ github, context, core });
+
+      - name: 패키지 규칙 검사 (경고만)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        run: ./gradlew archTest
+
+      - name: 패키지 규칙 위반 경고·알림 댓글
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { archNotice } = require('./.github/scripts/pr-notice.js');
+            await archNotice({ github, context, core });
+
+      - name: 테스트 실패 시 테스트 리포트 첨부
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report
+          path: build/reports/tests/test/
+          retention-days: 7
+
+      - name: reviewdog CLI 설치
+        if: github.event_name == 'pull_request'
+        uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1
+
+      - name: Checkstyle 결과를 Checks 탭에 표시 (위반 있을 때만)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f build/reports/checkstyle/main.xml ]; then
+            reviewdog -f=checkstyle -name=checkstyle-main -reporter=github-pr-check -fail-level=none \
+              < build/reports/checkstyle/main.xml
+          fi
+          if [ -f build/reports/checkstyle/test.xml ]; then
+            reviewdog -f=checkstyle -name=checkstyle-test -reporter=github-pr-check -fail-level=none \
+              < build/reports/checkstyle/test.xml
+          fi
+
+      - name: Checkstyle 위반 개수 집계 및 알림 댓글 본문 만들기
+        id: checkstyle-count
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git -c core.quotePath=false diff -U0 --no-color "origin/$BASE_REF...HEAD" > pr.diff
+          python3 .github/scripts/checkstyle-report.py >> "$GITHUB_OUTPUT"
+
+      - name: Checkstyle 위반 알림 댓글 (PR당 1개, 수정 방식)
+        if: github.event_name == 'pull_request' && steps.checkstyle-count.outputs.pr_count != ''
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_COUNT: ${{ steps.checkstyle-count.outputs.pr_count }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { upsertNotice } = require('./.github/scripts/pr-notice.js');
+            const count = Number(process.env.PR_COUNT || 0);
+            await upsertNotice({ github, context }, {
+              marker: '<!-- checkstyle-notice -->',
+              legacyMarkers: ['Sticky Pull Request Commentcheckstyle-notice'],
+              problem: count > 0,
+              problemBody: count > 0 ? fs.readFileSync('checkstyle-comment.md', 'utf8') : '',
+              okBody: '### ✅ 이 PR에서 생긴 Checkstyle 위반 없어요',
+            });
+
+      - name: SpotBugs 잠재 버그 집계 및 알림 댓글 본문 만들기
+        id: spotbugs-count
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python3 .github/scripts/spotbugs-report.py >> "$GITHUB_OUTPUT"
+
+      - name: SpotBugs 잠재 버그 알림 댓글 (PR당 1개, 수정 방식)
+        if: github.event_name == 'pull_request' && steps.spotbugs-count.outputs.pr_count != ''
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_COUNT: ${{ steps.spotbugs-count.outputs.pr_count }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { upsertNotice } = require('./.github/scripts/pr-notice.js');
+            const count = Number(process.env.PR_COUNT || 0);
+            await upsertNotice({ github, context }, {
+              marker: '<!-- spotbugs-notice -->',
+              problem: count > 0,
+              problemBody: count > 0 ? fs.readFileSync('spotbugs-comment.md', 'utf8') : '',
+              okBody: '### ✅ 이 PR에서 생긴 SpotBugs 잠재 버그 없어요',
+            });
+
+      - name: SpotBugs HTML·XML 리포트 보관 (잠재 버그 감지 시)
+        if: github.event_name == 'pull_request' && steps.spotbugs-count.outputs.total != '' && steps.spotbugs-count.outputs.total != '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spotbugs-report
+          path: build/reports/spotbugs/
+          retention-days: 7
+
+      - name: Codecov 업로드 토큰 확인
+        id: codecov-token
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        run: |
+          if [ -z "$CODECOV_TOKEN" ]; then
+            echo "::warning::저장소 Actions 시크릿에 CODECOV_TOKEN이 없어 커버리지 업로드를 건너뜁니다."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: JaCoCo XML을 Codecov에 업로드
+        if: steps.codecov-token.outputs.present == 'true'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: build/reports/jacoco/test/jacocoTestReport.xml
+          disable_search: true
+          fail_ci_if_error: false
+
+  badge:
+    needs: build
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: readme-badges-${{ github.repository }}
+      cancel-in-progress: false
+    # 배지 이미지는 develop이 아니라 배지 전용 브랜치(codecov-badge)에 커밋
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - name: 최신 코드의 실행인지 확인
+        id: latest
+        env:
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          # 이전 실행이 늦게 끝나 최신 결과를 덮지 않도록 develop 최신 커밋의 실행일 때만 갱신
+          if [ "$TARGET_SHA" = "$(git rev-parse HEAD)" ]; then
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 배지 전용 브랜치 체크아웃
+        if: steps.latest.outputs.update == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: codecov-badge
+          path: _badges
+
+      - name: CI 결과와 Codecov 수치로 배지 생성
+        if: steps.latest.outputs.update == 'true'
+        env:
+          CI_RESULT: ${{ needs.build.result }}
+          CODECOV_API_TOKEN: ${{ secrets.CODECOV_API_TOKEN }}
+          COVERAGE_SHA: ${{ github.sha }}
+          BADGE_DIR: _badges
+        run: python3 .github/scripts/update-badges.py
+
+      - name: 배지 변경사항 커밋 (codecov-badge 브랜치)
+        if: steps.latest.outputs.update == 'true'
+        uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7.3.1
+        with:
+          repository: _badges
+          branch: codecov-badge
+          commit_message: "chore : CI·Codecov 배지 갱신 [skip ci]"
+          file_pattern: ci.svg codecov.svg

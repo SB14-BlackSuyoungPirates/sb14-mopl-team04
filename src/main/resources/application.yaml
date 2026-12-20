@@ -1,0 +1,82 @@
+spring:
+  application:
+    name: mopl
+  profiles:
+    default: local
+  flyway:
+    enabled: true  # 전 환경(local·test·prod)에서 Flyway 마이그레이션 적용
+  data:
+    redis:
+      connect-timeout: 2s  # Redis 연결 대기 최대 2초 (안 적으면 기본 60초)
+      timeout: 2s  # Redis 응답 대기 최대 2초
+  jpa:
+    open-in-view: false  # DB 커넥션을 트랜잭션 종료 시점에 반납 (응답 완료까지 점유 방지)
+    hibernate:
+      ddl-auto: validate  # 엔티티와 Flyway SQL이 같은지만 검사 (테이블 자동 생성 안 함)
+    properties:
+      # DB 조회·저장을 묶어서 한 번에 처리 (속도 향상·N+1 완화)
+      hibernate:
+        default_batch_fetch_size: 100
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+  # 서버 시작 시 배치 자동 실행·자동 테이블 생성 방지 (테이블은 Flyway로 관리)
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+  servlet:
+    multipart:
+      max-file-size: 10MB  # 프로필 이미지·콘텐츠 썸네일 단건 업로드 최대 크기
+      max-request-size: 12MB  # 10MB 파일 + JSON 요청 여유분
+  mail:
+    host: smtp.gmail.com  # 임시 비밀번호 메일 발송용 Gmail SMTP
+    port: 587
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true  # 암호화 연결(STARTTLS)이 안 되면 메일을 보내지 않음
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+  cloud:
+    aws:
+      region:
+        static: ${AWS_REGION:ap-northeast-2}  # 기본 서울 리전
+      credentials:
+        access-key: ${AWS_ACCESS_KEY_ID:}  # 로컬만 .env로 주입, 배포는 비워 두고 IAM 역할 사용
+        secret-key: ${AWS_SECRET_ACCESS_KEY:}
+
+management:
+  endpoint:
+    health:
+      show-details: never  # /actuator/health에서 DB·Redis 내부 상태는 숨김
+  endpoints:
+    web:
+      exposure:
+        include: health,info  # 헬스체크·기본 정보 엔드포인트만 노출
+  # 미연결 외부 서비스(메일·ES) 때문에 /actuator/health가 DOWN 되지 않게 제외
+  health:
+    mail:
+      enabled: false
+    elasticsearch:
+      enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+mopl:
+  storage:
+    s3:
+      bucket: ${AWS_S3_BUCKET:}  # 로컬은 개발용 버킷, 배포는 운영 버킷 이름
+  external:
+    tmdb:
+      base-url: https://api.themoviedb.org/3
+      access-token: ${TMDB_ACCESS_TOKEN:}  # Authorization: Bearer 로 전송
+    sportsdb:
+      base-url: https://www.thesportsdb.com/api/v1/json  # 무료 공용 키는 v1 주소만 사용 가능
+      api-key: ${SPORTS_DB_API_KEY:}

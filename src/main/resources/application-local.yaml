@@ -1,0 +1,10 @@
+spring:
+  config:
+    import: optional:file:.env[.properties]  # 로컬 실행 시에만 .env의 키 값을 읽음 (test/prod 제외)
+  # DB 설정(Flyway 켜기 · validate)은 application.yaml 공통 설정을 그대로 씀
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics  # 로컬 개발 시 배치·메트릭 확인용 추가 노출

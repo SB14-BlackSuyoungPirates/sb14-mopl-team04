@@ -1,0 +1,97 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 🗓️ 팀 일정 등록
+
+        여기 쓴 일정은 **README 달력에 자동으로 들어가요.** 글을 올리거나 고치면 1분쯤 뒤 달력 그림이 새로 그려져요.
+
+        > ✏️ **제목** = 달력에 보일 일정 이름이에요. 짧게 적어 주세요. (예: `멘토링`, `기능 구현 마감`, `팀 회의`)
+
+        | 달력에 나오는 것 | 글 안에만 남는 것 |
+        |---|---|
+        | 제목 · 날짜 · 시간 · 종류(색깔) · 반복 | 링크 · 메모 |
+
+  - type: markdown
+    attributes:
+      value: "### 📅 언제 하나요?"
+  - type: input
+    id: date
+    attributes:
+      label: 📅 날짜
+      description: "**꼭 적어 주세요.** 비어 있으면 달력에 안 나와요. `2027-01-08`, `1/8`, `1월 8일` 모두 돼요."
+      placeholder: "2027-01-08"
+  - type: input
+    id: end
+    attributes:
+      label: 🏁 끝나는 날
+      description: |
+        하루짜리면 **비워 두세요.**
+        - 며칠 이어지는 일정 → 마지막 날 (예: 12/1~12/3 워크숍이면 `2026-12-03`)
+        - 매주 반복 일정 → 반복이 끝나는 날
+      placeholder: 비워 두면 하루짜리
+  - type: input
+    id: time
+    attributes:
+      label: ⏰ 시간
+      description: 시작 시각이에요. 달력 오른쪽 목록에 날짜와 함께 나와요.
+      placeholder: "19:00"
+
+  - type: markdown
+    attributes:
+      value: "### 🎨 어떤 일정인가요?"
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 🎨 종류
+      description: "달력 색깔이 정해져요. 🩷 발표·마감 = 분홍 · 🩵 멘토링 = 하늘색 · 🤍 회의·기타 = 흰색"
+      options:
+        - 🤍 회의
+        - 🩵 멘토링
+        - 🩷 발표
+        - 🩷 마감
+        - 🤍 기타
+  - type: dropdown
+    id: repeat
+    attributes:
+      label: 🔁 반복
+      description: "**매주**를 고르면 날짜의 요일마다 끝나는 날까지 자동으로 채워져요. (예: 목요일 멘토링)"
+      options:
+        - 안 함
+        - 매주
+
+  - type: markdown
+    attributes:
+      value: |
+        ### 🔁 매주 반복일 때만 적어 주세요
+        반복이 **안 함**이면 아래 두 칸은 비워 두면 돼요.
+  - type: input
+    id: skip
+    attributes:
+      label: 🙅 빠지는 날
+      description: "그 주만 쉬는 날이에요. 달력에서 사라져요. 여러 개면 쉼표로 (예: `11/19, 12/24`)"
+      placeholder: "2026-11-19"
+  - type: input
+    id: hold
+    attributes:
+      label: ⏳ 조정 중인 날
+      description: "날짜를 아직 협의 중인 날이에요. 달력에 회색 **(조정 중)** 으로 나와요. 정해지면 이 칸에서 지워 주세요. 다른 날로 옮기면 빠지는 날에 넣고, 바뀐 날짜로 일정 글을 하나 더 쓰면 돼요."
+      placeholder: "2026-12-31"
+
+  - type: markdown
+    attributes:
+      value: |
+        ### 📎 더 남길 내용 (선택)
+        아래 칸은 README에는 안 나오고 이 글 안에만 남아요.
+  - type: input
+    id: link
+    attributes:
+      label: 🔗 링크
+      description: 시험 페이지, Zoom 회의, 제출 페이지 같은 주소
+      placeholder: https://
+  - type: textarea
+    id: memo
+    attributes:
+      label: 📝 메모
+      description: 준비물, 장소, 바뀐 이유 등 자유롭게
+      placeholder: "예) 멘토님 사정으로 목요일에서 금요일로 옮김"

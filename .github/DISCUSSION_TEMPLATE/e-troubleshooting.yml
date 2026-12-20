@@ -1,0 +1,153 @@
+title: "제목을 수정하지 않으면 자동 제목으로 채워집니다."
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 🔧 트러블슈팅 기록
+        버그나 오류를 해결한 과정을 남기는 곳입니다.
+
+        > ⚠️ **작성 전에 확인해 주세요**<br>🤖 **자동 작성:** `fix:수정` 이슈를 완료로 닫거나 PR을 머지하면 AI가 글을 씁니다.<br>직접 쓰기 전에 같은 글이 있는지 확인해 주세요.<br>✍️ **작성자:** 자동으로 기록되니 적지 않아도 됩니다.<br>🏷️ **제목:** 그대로 두면 `[도메인] 증상 첫 줄`로 채워집니다.
+  - type: dropdown
+    id: domain
+    attributes:
+      label: 🗂️ 도메인
+      description: 자동 제목 앞에 붙습니다. 해당하는 도메인이 없으면 공통을 그대로 두세요.
+      options:
+        - 공통
+        - 설정
+        - 워크플로
+        - 인증
+        - 사용자
+        - 콘텐츠
+        - 플레이리스트
+        - 리뷰
+        - 팔로우
+        - DM
+        - 알림
+        - 시청
+        - 인프라
+      default: 0
+    validations:
+      required: false
+  - type: dropdown
+    id: solvers
+    attributes:
+      label: 👥 해결한 사람
+      description: 여러 명 고를 수 있어요. 비워두면 작성자 이름이 들어갑니다.
+      multiple: true
+      options:
+        - 승현
+        - 수영
+        - 세중
+        - 양현
+        - 상엽
+    validations:
+      required: false
+  - type: input
+    id: date
+    attributes:
+      label: 📆 발생일
+      description: '비워두면 이 글을 올린 날짜·시간이 채워집니다. 다른 날짜라면 "2026-11-27 14:00"처럼 적어 주세요. (시간은 빼도 됨)'
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: 💻 환경
+      description: "OS, 런타임, 프레임워크 버전 등을 적어 주세요."
+    validations:
+      required: false
+  - type: input
+    id: tech
+    attributes:
+      label: 🧰 관련 기술
+      description: "예: Spring Boot, Docker, PostgreSQL"
+    validations:
+      required: false
+  - type: input
+    id: duration
+    attributes:
+      label: ⏱️ 해결 소요 시간
+      description: "예: 약 2시간"
+    validations:
+      required: false
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 🚨 증상
+      description: "어떤 상황에서 어떤 동작을 했을 때 어떤 문제가 생겼는지 구체적으로 적어 주세요."
+      value: "- "
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 📋 에러 메시지 / 로그
+      description: "에러 메시지나 관련 로그를 붙여넣어 주세요."
+      render: txt
+    validations:
+      required: false
+  - type: textarea
+    id: attempts
+    attributes:
+      label: 🔍 시도한 것들
+      description: "시도한 순서대로 결과(❌ 실패 / ✅ 해결)와 함께 적어 주세요."
+      value: |
+        1. **시도 1**: (내용) → ❌ 결과
+        2. **시도 2**: (내용) → ❌ 결과
+        3. **시도 3**: (내용) → ✅ 해결
+    validations:
+      required: false
+  - type: textarea
+    id: cause
+    attributes:
+      label: 🎯 근본 원인
+      description: "문제의 근본적인 원인을 정리해 주세요."
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: ✅ 해결 방법
+      description: "최종적으로 해결한 방법을 단계별로 적어 주세요. 코드는 아래 핵심 코드 칸에 적어 주세요."
+    validations:
+      required: true
+  - type: textarea
+    id: core_code
+    attributes:
+      label: 🧩 핵심 코드
+      description: "핵심 부분의 수정 전/후 코드를 붙이고, 어떤 상황이었는지 주석으로 적어 주세요. 주석 기호와 코드 블록의 언어 이름은 코드에 맞게 바꿔 주세요."
+      value: |
+        `파일 경로`: 어떤 상황이었는지 한 줄
+
+        ```java
+        // 수정 전
+        (코드)  // 어떤 상황에서 왜 문제였는지
+
+        // 수정 후
+        (코드)  // 어떻게 바뀌었는지
+        ```
+    validations:
+      required: false
+  - type: textarea
+    id: learned
+    attributes:
+      label: 💡 배운 점 및 개선 사항
+      value: "- "
+    validations:
+      required: false
+  - type: textarea
+    id: summary
+    attributes:
+      label: 📝 전체 요약
+      value: "- "
+    validations:
+      required: false
+  - type: textarea
+    id: references
+    attributes:
+      label: 🔗 참고 자료
+      description: "참고한 글이나 문서 링크를 적어 주세요."
+      value: "- "
+    validations:
+      required: false

@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 📋 Mopl 요구사항 (Notion)
+    url: https://codeit.notion.site/2a16fd228e8d8110a676fb33f5a0c221
+    about: 기능·API·실시간(WebSocket/SSE)·배치·심화 요구사항 원문
+  - name: 📘 Mopl API 명세 (Swagger)
+    url: https://project.sb.sprint.learn.codeit.kr/sb/mopl/api/swagger-ui/index.html
+    about: 요청·응답 필드와 상태 코드 기준
+  - name: 🖥️ Mopl 프로토타입 (Demo)
+    url: https://project.sb.sprint.learn.codeit.kr/sb/mopl/#/sign-in
+    about: 화면 흐름과 동작 확인

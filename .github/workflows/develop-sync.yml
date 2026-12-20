@@ -1,0 +1,164 @@
+name: "[PR] develop 동기화"
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [develop]
+  push:
+    branches: [develop]
+  issue_comment:
+    types: [edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  status:
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: develop-sync-status-${{ github.event.pull_request.number || 'develop' }}
+      cancel-in-progress: true
+    outputs:
+      builds: ${{ steps.check.outputs.builds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: PR 상태 확인
+        id: check
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DISCORD_BOT_TOKEN: ${{ github.event_name == 'push' && secrets.DISCORD_BOT_TOKEN || '' }}
+          DISCORD_ID_HANNA_LOG: ${{ github.event_name == 'push' && secrets.DISCORD_ID_HANNA_LOG || '' }}
+          DISCORD_ID_SSU126: ${{ github.event_name == 'push' && secrets.DISCORD_ID_SSU126 || '' }}
+          DISCORD_ID_SB_14_KSJ: ${{ github.event_name == 'push' && secrets.DISCORD_ID_SB_14_KSJ || '' }}
+          DISCORD_ID_YYY2724: ${{ github.event_name == 'push' && secrets.DISCORD_ID_YYY2724 || '' }}
+          DISCORD_ID_SMIL_LIMS: ${{ github.event_name == 'push' && secrets.DISCORD_ID_SMIL_LIMS || '' }}
+        with:
+          script: |
+            const sync = require('./.github/scripts/develop-sync.js');
+            await sync.status({ github, context, core, exec });
+
+  build:
+    needs: status
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.status.outputs.builds != '' && needs.status.outputs.builds != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.status.outputs.builds) }}
+    concurrency:
+      group: develop-sync-build-${{ matrix.pr.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: PR과 최신 develop 합치기
+        id: merge
+        continue-on-error: true
+        env:
+          HEAD_SHA: ${{ matrix.pr.sha }}
+        run: |
+          git config user.name 'mopl-team04[bot]'
+          git config user.email '361790358+mopl-team04[bot]@users.noreply.github.com'
+          git fetch -q origin +refs/heads/develop:refs/remotes/origin/develop "$HEAD_SHA"
+          git checkout -q --detach "$HEAD_SHA"
+          git merge --no-edit --no-ff origin/develop
+
+      - name: JDK 25 설정
+        if: steps.merge.outcome == 'success'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: 합친 상태로 빌드·테스트
+        id: build
+        if: steps.merge.outcome == 'success'
+        continue-on-error: true
+        run: |
+          chmod +x gradlew
+          ./gradlew build
+
+      - name: 결과를 안내 댓글에 반영
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ matrix.pr.number }}
+          HEAD_SHA: ${{ matrix.pr.sha }}
+          FILES: ${{ toJSON(matrix.pr.files) }}
+          MERGE_OUTCOME: ${{ steps.merge.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+        with:
+          script: |
+            const sync = require('./.github/scripts/develop-sync.js');
+            await sync.buildResult({ github, context, core });
+
+  sync:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.sender.type != 'Bot' &&
+      contains(github.event.comment.body, '<!-- develop-sync -->')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: develop-sync-merge-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: 체크박스 확인
+        id: check
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const sync = require('./.github/scripts/develop-sync.js');
+            await sync.syncCheck({ github, context, core });
+
+      - name: 봇 토큰 발급
+        id: bot
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.DISCUSSION_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DISCUSSION_BOT_PRIVATE_KEY }}
+
+      - name: 최신 develop 반영
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          HEAD_REF: ${{ steps.check.outputs.ref }}
+          BOT_TOKEN: ${{ steps.bot.outputs.token }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_ID_HANNA_LOG: ${{ secrets.DISCORD_ID_HANNA_LOG }}
+          DISCORD_ID_SSU126: ${{ secrets.DISCORD_ID_SSU126 }}
+          DISCORD_ID_SB_14_KSJ: ${{ secrets.DISCORD_ID_SB_14_KSJ }}
+          DISCORD_ID_YYY2724: ${{ secrets.DISCORD_ID_YYY2724 }}
+          DISCORD_ID_SMIL_LIMS: ${{ secrets.DISCORD_ID_SMIL_LIMS }}
+        with:
+          script: |
+            const sync = require('./.github/scripts/develop-sync.js');
+            await sync.syncMerge({ github, context });
+
+      - name: 반영 실패 안내
+        if: ${{ failure() && steps.check.outputs.ok == 'true' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.issue.number,
+              body: `최신 develop을 반영하지 못했어요. [실행 기록](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})을 확인해 주세요`,
+            });

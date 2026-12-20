@@ -1,0 +1,41 @@
+name: "[디스커션] 트러블슈팅 양식 정리"
+
+on:
+  discussion:
+    types: [created]
+
+permissions:
+  contents: read
+
+env:
+  PLACEHOLDER_TITLE: "제목을 수정하지 않으면 자동 제목으로 채워집니다."
+
+jobs:
+  organize:
+    if: contains(github.event.discussion.category.name, 'Troubleshooting') && github.event.discussion.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            .github/team.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: 봇 토큰 만들기
+        id: bot
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.DISCUSSION_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DISCUSSION_BOT_PRIVATE_KEY }}
+          permission-discussions: write
+
+      - name: 자동 제목·발생일·작성자·해결한 사람 채우기
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ steps.bot.outputs.token }}
+          script: |
+            const { organize } = require('./.github/scripts/troubleshooting-form.js');
+            await organize({ github, context, core });

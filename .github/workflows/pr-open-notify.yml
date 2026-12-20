@@ -1,0 +1,109 @@
+name: "[디스코드] PR 등록 알림"
+run-name: "PR Open Notification #${{ github.event.pull_request.number }}"
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+    branches: [develop, main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: pr-open-notify-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts/discord-pr-notify.js
+            .github/team.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: 채널 알림 전송
+        env:
+          DISCORD_WEBHOOK_URL_PR_OPENED: ${{ secrets.DISCORD_WEBHOOK_URL_PR_OPENED }}
+          DISCORD_WEBHOOK_URL_ALL: ${{ secrets.DISCORD_WEBHOOK_URL_ALL }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL_PR_OPENED" ] && [ -z "$DISCORD_WEBHOOK_URL_ALL" ]; then
+            echo "::warning::디스코드 웹훅 시크릿이 없어 PR 등록 알림을 건너뜁니다."
+            exit 0
+          fi
+
+          # 충돌 상태로 PR이 열려 opened 이벤트가 스킵된 경우 첫 synchronize에서 보완 발송하되,
+          # 이미 등록 알림을 성공적으로 보낸 PR은 중복 발송하지 않음
+          RUNS_JSON=""
+          for attempt in 1 2 3; do
+            if RUNS_JSON=$(gh api --method GET "repos/$REPO/actions/workflows/pr-open-notify.yml/runs" \
+              -f branch="$HEAD_BRANCH" \
+              -f status="completed" \
+              -F per_page=100 \
+              --paginate --slurp); then
+              break
+            fi
+            RUNS_JSON=""
+            sleep 2
+          done
+          if [ -z "$RUNS_JSON" ]; then
+            echo "::error::기존 PR 등록 알림 실행 이력을 조회하지 못해 중복 발송 방지를 위해 중단합니다."
+            exit 1
+          fi
+
+          ALREADY_SENT=$(printf '%s' "$RUNS_JSON" | jq \
+            --arg pr "$PR_NUMBER" \
+            --arg run_id "$CURRENT_RUN_ID" \
+            '[.[].workflow_runs[]? | select(
+              .id != ($run_id | tonumber)
+              and .conclusion == "success"
+              and (
+                .display_title == ("PR Open Notification #" + $pr)
+                or ((.pull_requests // []) | any(.number == ($pr | tonumber)))
+              )
+            )] | length')
+
+          if [ "$ALREADY_SENT" -gt 0 ]; then
+            echo "이미 PR #${PR_NUMBER} 등록 알림을 전송했으므로 건너뜁니다."
+            exit 0
+          fi
+
+          PR_JSON=$(mktemp)
+          trap 'rm -f "$PR_JSON"' EXIT
+          for i in $(seq 1 12); do
+            if gh api "repos/$REPO/pulls/$PR_NUMBER" > "$PR_JSON" 2>/dev/null; then
+              LATEST=$(jq -r '.title // empty' "$PR_JSON")
+              if [[ -n "$LATEST" ]]; then PR_TITLE="$LATEST"; fi
+              if grep -Eq '^\S+ \[(Feat|Fix|Refactor|Docs|Chore|Test|Deploy|Workflow)\] ' <<< "$PR_TITLE"; then break; fi
+            else
+              : > "$PR_JSON"
+            fi
+            sleep 5
+          done
+
+          PAYLOAD=$(NOTIFY_MODE=open PR_JSON_PATH="$PR_JSON" GITHUB_REPOSITORY="$REPO" node .github/scripts/discord-pr-notify.js)
+
+          FAILED=0
+          if [ -n "$DISCORD_WEBHOOK_URL_PR_OPENED" ]; then
+            echo "$PAYLOAD" | curl -sS --fail --retry 3 --retry-delay 2 --max-time 15 -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL_PR_OPENED" || FAILED=1
+          fi
+          if [ -n "$DISCORD_WEBHOOK_URL_ALL" ]; then
+            echo "$PAYLOAD" | jq -c --arg u "[PR 등록 알림]" '. + {username: $u}' | curl -sS --fail --retry 3 --retry-delay 2 --max-time 15 -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL_ALL" || FAILED=1
+          fi
+          exit $FAILED

@@ -1,0 +1,110 @@
+name: "[이슈] 브랜치 자동 생성"
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: write
+  issues: read
+
+jobs:
+  create-branch:
+    if: github.event.issue.state != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 브랜치 이름 정하기
+        id: name
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const body = issue.body || '';
+
+            const TYPES = {
+              feat: 'feat', f: 'feat',
+              fix: 'fix', x: 'fix',
+              refactor: 'refactor', r: 'refactor',
+              docs: 'docs', d: 'docs',
+              chore: 'chore', c: 'chore',
+              test: 'test', t: 'test',
+              deploy: 'deploy', dp: 'deploy', y: 'deploy',
+              workflow: 'chore', w: 'chore',
+            };
+            const TYPE_PRIORITY = ['feat', 'fix', 'deploy', 'test', 'refactor', 'docs', 'chore', 'workflow'];
+
+            const section = body.match(/(?:^|\n)#{1,6}[^\n]*Branch Keyword[^\n]*\n([\s\S]*?)(?=\n#{1,6}\s|$)/);
+            const rawLine = section ? (section[1].replace(/<!--[\s\S]*?-->/g, '').split('\n').map(l => l.trim()).find(l => l) || '') : '';
+            const cleanedRaw = rawLine.replace(/^`+|`+$/g, '').trim();
+
+            // Branch Keyword에 "타입/키워드"(예: chore/final-release)를 쓰면 해당 타입을 최우선으로 사용
+            let overrideType = '';
+            let rawKeyword = cleanedRaw;
+            const slashMatch = cleanedRaw.match(/^([A-Za-z]+)\/(.+)$/);
+            if (slashMatch && TYPES[slashMatch[1].toLowerCase()]) {
+              overrideType = TYPES[slashMatch[1].toLowerCase()];
+              rawKeyword = slashMatch[2];
+            }
+
+            const keyword = rawKeyword.normalize('NFKD').replace(/[^\x00-\x7F]/g, '').toLowerCase()
+              .replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '');
+            if (!keyword) { core.notice('Branch Keyword가 비어 있거나 영어가 아니어서 건너뜁니다.'); return; }
+
+            let type = overrideType;
+            if (!type) {
+              const labelTypes = new Set(issue.labels.map(l => l.name.toLowerCase().split(':')[0]));
+              for (const candidate of TYPE_PRIORITY) {
+                if (labelTypes.has(candidate)) { type = TYPES[candidate]; break; }
+              }
+            }
+            if (!type) {
+              const bracket = issue.title.match(/^\s*\[([A-Za-z]+)\]/);
+              const raw = issue.title.match(/^\s*([A-Za-z]+)\s*[:;]/);
+              const tag = bracket ? bracket[1] : raw ? raw[1] : null;
+              if (tag && TYPES[tag.toLowerCase()]) type = TYPES[tag.toLowerCase()];
+            }
+            if (!type) { core.notice('타입을 정할 수 없어(질문·회의 등) 건너뜁니다.'); return; }
+
+            const DOMAINS = {
+              '사용자': 'user', '인증': 'auth', '콘텐츠': 'content', '리뷰': 'review', '플레이리스트': 'playlist',
+              '팔로우': 'follow', 'DM': 'dm', '알림': 'notification', '시청': 'watch',
+              '인프라': 'infra', '셋업': 'setup', '공통': 'common', '공통(초기)': 'common', '공통(후기)': 'common', '기타 수정': 'etc',
+            };
+            const findParent = async () => {
+              try {
+                const { data } = await github.request('GET /repos/{owner}/{repo}/issues/{issue_number}/parent', {
+                  ...context.repo, issue_number: issue.number });
+                return data;
+              } catch (e) { return null; }
+            };
+            let parent = await findParent();
+            if (!parent && context.payload.action === 'opened') { await new Promise(r => setTimeout(r, 15000)); parent = await findParent(); }
+            let domain = '';
+            if (parent) {
+              const tag = (parent.title.match(/\[([^\]]+)\]/) || [])[1] || '';
+              domain = DOMAINS[tag] || '';
+              if (!domain) {
+                const tail = (issue.title.match(/-\s*([^-]+)$/) || [])[1]?.trim() || '';
+                domain = DOMAINS[tail] || '';
+              }
+            }
+
+            const branch = domain ? `${type}/${domain}-${issue.number}-${keyword}` : `${type}/${issue.number}-${keyword}`;
+            core.setOutput('branch', branch);
+            core.notice(`브랜치 이름: ${branch}`);
+
+      - name: 브랜치 만들기 (이미 있으면 건너뜀)
+        if: steps.name.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ steps.name.outputs.branch }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          if gh api "repos/$REPO/branches/$BRANCH" >/dev/null 2>&1; then
+            echo "이미 있는 브랜치라 건너뜁니다: $BRANCH"; exit 0
+          fi
+          SHA=$(gh api "repos/$REPO/git/ref/heads/$BASE" --jq .object.sha)
+          gh api -X POST "repos/$REPO/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$SHA" >/dev/null
+          echo "브랜치를 만들었습니다: $BRANCH"

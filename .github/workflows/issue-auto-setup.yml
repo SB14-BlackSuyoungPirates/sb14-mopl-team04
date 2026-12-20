@@ -1,0 +1,256 @@
+name: "[이슈] 담당자·라벨·분류·마일스톤·보드 설정"
+
+# 이슈가 열리거나 고쳐지거나 닫히면
+# 1) 담당자를 작성자로 지정
+# 2) 제목의 타입([Feat] 또는 변환 전 feat:·f:)에 맞는 라벨을 붙임
+#    제목 타입을 바꾸면 타입 라벨만 교체하고, 다른 라벨(common·urgent 등)은 건드리지 않음
+# 3) 라벨·제목·본문 분석(+ 애매할 때 Claude AI 보조)으로 이슈 타입·상위 부모 이슈(1~13번)·마일스톤 자동 배정
+# 4) Projects 보드에 추가하고 시작일을 생성일로 (열릴 때)
+# 5) 닫히면 마감일을 닫힌 날짜로 (PR 머지·수동 닫기 상관없이)
+on:
+  issues:
+    types: [opened, edited, closed]
+
+permissions: {}
+
+jobs:
+  auto-setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: issue-auto-setup-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    env:
+      HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - name: 담당자를 작성자로 지정
+        if: github.event.action == 'opened'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await github.rest.issues.addAssignees({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              assignees: [context.payload.issue.user.login],
+            });
+
+      - name: 자동 분류 스크립트 체크아웃
+        if: ${{ !cancelled() && github.event.action != 'closed' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: 제목의 [타입] 태그로 라벨 자동 설정(교체)
+        if: ${{ !cancelled() && github.event.action != 'closed' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const { isTeamMember } = require('./.github/scripts/issue-triage.js');
+            let teamConfig = {};
+            try {
+              teamConfig = JSON.parse(fs.readFileSync('.github/team.json', 'utf8'));
+            } catch (_) {}
+
+            // context.payload는 이벤트 발생 시점에 고정된 스냅샷이라 API로 최신 제목·라벨을 다시 조회함
+            const { data: issue } = await github.rest.issues.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const author = issue.user?.login || '';
+            const authorAssociation = issue.author_association || '';
+            if (!isTeamMember({ author, authorAssociation, teamConfig })) {
+              core.info(`외부 작성자(${author || 'unknown'}, ${authorAssociation || 'NONE'}) 이슈라 제목 태그 자동 라벨을 건너뜁니다.`);
+              return;
+            }
+            const title = issue.title || '';
+            const bracket = title.match(/^\s*\[\s*([A-Za-z]+)\s*\]/);
+            const raw = title.match(/^\s*(\w+)\s*[:;]/);   // 세미콜론(;)도 콜론과 동일하게 인식
+            const match = bracket ? bracket[1] : raw ? raw[1] : null;
+            if (!match) return;
+
+            const tagToLabel = {
+              feat: 'feat:기능', f: 'feat:기능',
+              fix: 'fix:수정', x: 'fix:수정',
+              refactor: 'refactor:개선', r: 'refactor:개선',
+              docs: 'docs:문서', d: 'docs:문서',
+              chore: 'chore:설정', c: 'chore:설정',
+              test: 'test:테스트', t: 'test:테스트',
+              deploy: 'deploy:배포', dp: 'deploy:배포', y: 'deploy:배포',
+              adr: 'adr:설계논의', a: 'adr:설계논의',
+              workflow: 'workflow:워크플로', w: 'workflow:워크플로',
+            };
+            const typeLabels = new Set(Object.values(tagToLabel));
+            const target = tagToLabel[match.toLowerCase()];
+            if (!target) return;
+
+            const current = issue.labels.map(l => l.name);
+
+            // 타입 라벨끼리만 정리 — common/urgent/도메인 등 다른 라벨은 안 건드림
+            const stale = current.filter(l => typeLabels.has(l) && l !== target);
+            for (const name of stale) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  name,
+                });
+              } catch (e) {
+                if (e.status !== 404) throw e;
+              }
+            }
+
+            if (!current.includes(target)) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                labels: [target],
+              });
+            }
+
+      - name: 이슈 타입·부모 이슈·마일스톤 자동 배정 (1차 규칙·키워드)
+        id: triage
+        if: ${{ !cancelled() && github.event.action == 'opened' }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROJECTS_PAT: ${{ secrets.PROJECTS_PAT }}
+          DEFAULT_MILESTONE: ${{ vars.DEFAULT_MILESTONE }}
+        with:
+          script: |
+            const { triage } = require('./.github/scripts/issue-triage.js');
+            await triage({ github, context, core });
+
+      - name: Projects 보드에 추가 + 시작일(생성일) 설정
+        if: ${{ !cancelled() && github.event.action == 'opened' }}
+        env:
+          GH_TOKEN: ${{ secrets.PROJECTS_PAT }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -e
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::PROJECTS_PAT 시크릿이 없어 Projects 보드 연동(시작일)을 건너뜁니다."
+            exit 0
+          fi
+          # test 저장소 → :: Test Project :: (#5), 메인 저장소 → :: Team04_Mopl_Project :: (#1)
+          if [ "$REPO_NAME" = "test" ]; then
+            PROJECT_ID="PVT_kwDOFSsiUc4BtIXj"
+          else
+            PROJECT_ID="PVT_kwDOFSsiUc4BrFpi"
+          fi
+          # 조직 IssueFieldDate id (시작일)
+          START_FIELD_ID="IFD_kgDOAvbi4w"
+          CONTENT_ID="${{ github.event.issue.node_id }}"
+          # created_at은 UTC라 KST 기준으로 변환
+          START_DATE=$(TZ=Asia/Seoul date -d "${{ github.event.issue.created_at }}" +%F)
+
+          ITEM_ID=$(gh api graphql -f query='
+            mutation($project: ID!, $content: ID!) {
+              addProjectV2ItemById(input: { projectId: $project, contentId: $content }) {
+                item { id }
+              }
+            }' -f project="$PROJECT_ID" -f content="$CONTENT_ID" --jq '.data.addProjectV2ItemById.item.id')
+
+          if [ -z "$ITEM_ID" ] || [ "$ITEM_ID" = "null" ]; then
+            echo "프로젝트 항목 추가 실패: $CONTENT_ID" >&2
+            exit 1
+          fi
+
+          gh api graphql -f query='
+            mutation($issue: ID!, $field: ID!, $date: String!) {
+              updateIssueFieldValue(input: {
+                issueId: $issue
+                issueField: { fieldId: $field, dateValue: $date }
+              }) {
+                clientMutationId
+              }
+            }' -f issue="$CONTENT_ID" -f field="$START_FIELD_ID" -f date="$START_DATE"
+
+      - name: Claude AI로 이슈 도메인 보조 분류
+        if: ${{ !cancelled() && github.event.action == 'opened' && steps.triage.outputs.is_team_member == 'true' && steps.triage.outputs.need_ai == 'true' && env.HAS_CLAUDE_TOKEN == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: anthropics/claude-code-action/base-action@f27be6b65a4652f08a2ba3cff79114829b588967 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: 저장소 루트의 triage-context.md를 읽고, 그 안의 안내대로 triage-result.json 파일 하나만 작성해 주세요.
+          # Claude 규칙상 절대경로(//)와 Edit(Write 포함)이 필요함
+          claude_args: '--allowedTools "Read(/${{ github.workspace }}/triage-context.md),Edit(/${{ github.workspace }}/triage-result.json),Write(/${{ github.workspace }}/triage-result.json)"'
+
+      - name: AI 결과 안전 보관
+        if: ${{ !cancelled() && github.event.action == 'opened' && steps.triage.outputs.is_team_member == 'true' && steps.triage.outputs.need_ai == 'true' && env.HAS_CLAUDE_TOKEN == 'true' }}
+        run: |
+          if [ -f triage-result.json ]; then
+            cp triage-result.json "${{ runner.temp }}/triage-result.json"
+          fi
+
+      - name: 깨끗한 스크립트 재체크아웃
+        if: ${{ !cancelled() && github.event.action == 'opened' && steps.triage.outputs.is_team_member == 'true' && steps.triage.outputs.need_ai == 'true' && env.HAS_CLAUDE_TOKEN == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          clean: true
+          persist-credentials: false
+
+      - name: Claude AI 분류 결과 적용 (타입·부모 이슈)
+        if: ${{ !cancelled() && github.event.action == 'opened' && steps.triage.outputs.is_team_member == 'true' && steps.triage.outputs.need_ai == 'true' && env.HAS_CLAUDE_TOKEN == 'true' }}
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PROJECTS_PAT: ${{ secrets.PROJECTS_PAT }}
+          TRIAGE_RESULT_PATH: ${{ runner.temp }}/triage-result.json
+        with:
+          script: |
+            const { applyAiResult } = require('./.github/scripts/issue-triage.js');
+            await applyAiResult({ github, context, core });
+
+      - name: 마감일(닫힌 날짜) 설정
+        if: github.event.action == 'closed'
+        env:
+          GH_TOKEN: ${{ secrets.PROJECTS_PAT }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -e
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::PROJECTS_PAT 시크릿이 없어 Projects 보드 연동(마감일)을 건너뜁니다."
+            exit 0
+          fi
+          if [ "$REPO_NAME" = "test" ]; then
+            PROJECT_ID="PVT_kwDOFSsiUc4BtIXj"
+          else
+            PROJECT_ID="PVT_kwDOFSsiUc4BrFpi"
+          fi
+          # 조직 IssueFieldDate id (마감일)
+          TARGET_FIELD_ID="IFD_kgDOAvbi5A"
+          CONTENT_ID="${{ github.event.issue.node_id }}"
+          CLOSE_DATE=$(TZ=Asia/Seoul date -d "${{ github.event.issue.closed_at }}" +%F)
+
+          ITEM_ID=$(gh api graphql -f query='
+            mutation($project: ID!, $content: ID!) {
+              addProjectV2ItemById(input: { projectId: $project, contentId: $content }) {
+                item { id }
+              }
+            }' -f project="$PROJECT_ID" -f content="$CONTENT_ID" --jq '.data.addProjectV2ItemById.item.id')
+
+          if [ -z "$ITEM_ID" ] || [ "$ITEM_ID" = "null" ]; then
+            echo "프로젝트 항목 추가 실패: $CONTENT_ID" >&2
+            exit 1
+          fi
+
+          gh api graphql -f query='
+            mutation($issue: ID!, $field: ID!, $date: String!) {
+              updateIssueFieldValue(input: {
+                issueId: $issue
+                issueField: { fieldId: $field, dateValue: $date }
+              }) {
+                clientMutationId
+              }
+            }' -f issue="$CONTENT_ID" -f field="$TARGET_FIELD_ID" -f date="$CLOSE_DATE"

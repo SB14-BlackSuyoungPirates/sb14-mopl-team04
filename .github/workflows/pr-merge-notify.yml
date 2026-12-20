@@ -1,0 +1,45 @@
+name: "[디스코드] PR 머지 알림"
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts/discord-pr-notify.js
+            .github/team.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: 채널 알림 전송
+        env:
+          DISCORD_WEBHOOK_URL_MERGE: ${{ secrets.DISCORD_WEBHOOK_URL_MERGE }}
+          DISCORD_WEBHOOK_URL_ALL: ${{ secrets.DISCORD_WEBHOOK_URL_ALL }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL_MERGE" ] && [ -z "$DISCORD_WEBHOOK_URL_ALL" ]; then
+            echo "::warning::디스코드 웹훅 시크릿이 없어 머지 알림을 건너뜁니다."
+            exit 0
+          fi
+
+          PAYLOAD=$(NOTIFY_MODE=merge GITHUB_REPOSITORY="$REPO" node .github/scripts/discord-pr-notify.js)
+
+          FAILED=0
+          if [ -n "$DISCORD_WEBHOOK_URL_MERGE" ]; then
+            echo "$PAYLOAD" | curl -sS --fail --retry 3 --retry-delay 2 --max-time 15 -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL_MERGE" || FAILED=1
+          fi
+          if [ -n "$DISCORD_WEBHOOK_URL_ALL" ]; then
+            echo "$PAYLOAD" | jq -c --arg u "[PR 머지 알림]" '. + {username: $u}' | curl -sS --fail --retry 3 --retry-delay 2 --max-time 15 -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL_ALL" || FAILED=1
+          fi
+          exit $FAILED

@@ -1,0 +1,40 @@
+name: "[PR] develop 충돌 알림"
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [develop]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  notice:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: develop-conflict-notice-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: 충돌이면 안내 댓글과 라벨
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_ID_HANNA_LOG: ${{ secrets.DISCORD_ID_HANNA_LOG }}
+          DISCORD_ID_SSU126: ${{ secrets.DISCORD_ID_SSU126 }}
+          DISCORD_ID_SB_14_KSJ: ${{ secrets.DISCORD_ID_SB_14_KSJ }}
+          DISCORD_ID_YYY2724: ${{ secrets.DISCORD_ID_YYY2724 }}
+          DISCORD_ID_SMIL_LIMS: ${{ secrets.DISCORD_ID_SMIL_LIMS }}
+        with:
+          script: |
+            const sync = require('./.github/scripts/develop-sync.js');
+            await sync.conflictNotice({ github, context, core });

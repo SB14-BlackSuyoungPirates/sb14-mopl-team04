@@ -1,0 +1,15 @@
+# Windows·Mac 간 줄바꿈 차이로 스크립트·Git 훅이 깨지지 않도록 줄바꿈 규칙을 고정
+/gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+/.githooks/commit-scopes text eol=lf
+/.githooks/commit-msg text eol=lf
+/.githooks/prepare-commit-msg text eol=lf
+/.githooks/pre-push text eol=lf
+/scripts/pre-commit text eol=lf
+/.claude/statusline.sh text eol=lf
+.teamai/setup.sh text eol=lf
+.teamai/hooks/*.sh text eol=lf
+.teamai/hooks/*.py text eol=lf
+.teamai/githooks/* text eol=lf
+.teamai/run.sh text eol=lf

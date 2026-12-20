@@ -1,0 +1,27 @@
+# 형식: 도메인 단어1 단어2 ... (경로 중간 덩어리는 / 포함, 이름 앞부분은 끝에 *)
+auth         global/security/ global/auth/ global/jwt/ auth jwt oauth security
+user         user users
+content      content contents
+playlist     playlist playlists
+review       review reviews
+follow       follow follows
+dm           dm conversation directmessage
+notification notification notifications
+watch        watch watching
+websocket    global/websocket/ websocket
+sse          global/sse/ sse
+global       global
+config       global/config/ config configs configuration application.* application-* logback-spring.xml .env.example
+db           db/migration/ migration migrations
+common       common
+teamai       .teamai/ .codex/hooks.json .agents/hooks.json .claude/commands/teamai- .github/workflows/teamai- .teamai
+readme       readme.md .github/workflows/readme-badges .github/scripts/readme_badges .github/scripts/mopl_logo .github/team.json .github/curriculum.json .github/assets/
+claude       .claude claude.md
+coderabbit   .coderabbit.yaml .coderabbit.yml
+cd           .github/workflows/deploy dockerfile .dockerignore compose* docker-compose*
+ci           .github/workflows/ci
+workflow     .github/workflows/ .github/scripts/
+template     .github/issue_template/ .github/discussion_template/ .github/pull_request_template.md
+hook         .githooks scripts/pre-commit
+loadtest     loadtest load-test k6
+build        build.gradle settings.gradle gradle.properties gradlew gradlew.bat gradle .gitignore .gitattributes

@@ -1,0 +1,231 @@
+#!/bin/sh
+
+
+COMMIT_MSG_FILE="$1"
+TYPES='feat|fix|refactor|docs|chore|test|deploy|merge|revert'
+MAX_LEN=100
+
+FIRST_LINE=$(awk '/^[[:space:]]*#/{next} NF{print; exit}' "$COMMIT_MSG_FILE")
+
+case "$FIRST_LINE" in
+  "fixup! "*|"squash! "*|"amend! "*) exit 0 ;;
+esac
+
+char_len() {
+  printf '%s' "$1" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' '
+}
+
+cut_chars() {
+  CUT_TEXT="$1"
+  if [ "$(char_len "$CUT_TEXT")" -le "$2" ]; then
+    printf '%s' "$CUT_TEXT"
+    return
+  fi
+  CONT="$(printf '\200')-$(printf '\277')"
+  while [ "$(char_len "$CUT_TEXT")" -gt $(($2 - 1)) ]; do
+    CUT_TEXT=$(printf '%s' "$CUT_TEXT" | LC_ALL=C sed -E "s/[^$CONT][$CONT]*\$//")
+  done
+  printf '%s…' "$CUT_TEXT"
+}
+
+detect_scope() {
+  SCOPES_FILE="$(dirname "$0")/commit-scopes"
+  [ -f "$SCOPES_FILE" ] || return 0
+  git diff --cached --numstat --no-renames 2>/dev/null | awk -v sf="$SCOPES_FILE" '
+    BEGIN {
+      while ((getline line < sf) > 0) {
+        if (line ~ /^[ \t]*#/ || line !~ /[^ \t]/) continue
+        n = split(line, a)
+        for (i = 2; i <= n; i++) {
+          if (index(a[i], "/")) { pre[++np] = a[i]; preScope[np] = a[1] }
+          else if (a[i] ~ /\*$/) { wild[++nw] = substr(a[i], 1, length(a[i]) - 1); wildScope[nw] = a[1] }
+          else kw[a[i]] = a[1]
+        }
+      }
+    }
+    {
+      lines = ($1 == "-" ? 1 : $1) + ($2 == "-" ? 1 : $2)
+      if (lines == 0) lines = 1
+      path = $3
+      for (i = 4; i <= NF; i++) path = path " " $i
+      lower = tolower(path)
+      found = ""
+      for (i = 1; i <= np && found == ""; i++) if (index(lower, pre[i]) == 1 || index(lower, "/" pre[i]) > 0) found = preScope[i]
+      m = split(lower, seg, "/")
+      for (i = 1; i <= m && found == ""; i++) {
+        if (seg[i] in kw) { found = kw[seg[i]]; break }
+        for (j = 1; j <= nw && found == ""; j++) if (index(seg[i], wild[j]) == 1) found = wildScope[j]
+      }
+      if (found == "") next
+      sum[found] += lines; total += lines
+    }
+    END {
+      if (total == 0) { print "etc"; exit }
+      for (s in sum) { cnt++; if (top == "" || sum[s] > sum[top]) top = s }
+      for (s in sum) if (s != top && (second == "" || sum[s] > sum[second])) second = s
+      if (top == "common" || cnt == 1 || sum[top] / total >= 0.7) { print top; exit }
+      if (cnt == 2) { print top "," second; exit }
+      print "common"
+    }'
+}
+
+NEW_TITLE=""
+SRC=""
+case "$FIRST_LINE" in
+  "Merge commit '"*|"Merge branches "*)
+    NEW_TITLE="merge : 브랜치 병합" ;;
+  "Merge branch '"*|"Merge remote-tracking branch '"*|"Merge tag '"*)
+    SRC=$(printf '%s' "$FIRST_LINE" | sed -E "s/^Merge [a-z -]+'([^']+)'.*/\1/") ;;
+  "Merge "*" into "*)
+    SRC=$(printf '%s' "$FIRST_LINE" | awk '{print $2}') ;;
+  "Merge "*)
+    NEW_TITLE="merge : 브랜치 병합" ;;
+  "Revert "*)
+    INNER=$(printf '%s' "$FIRST_LINE" | sed -E \
+      -e 's/^Revert "(.*)"$/\1/' \
+      -e "s/^($TYPES)(\([a-z,]+\))?[[:space:]]*:[[:space:]]*//" \
+      -e 's/^\[(RED|GREEN|BLUE|red|green|blue)\][[:space:]]*//' \
+      -e 's/[[:space:]]*(\[#[0-9]+\]|\(#[0-9]+\))[[:space:]]*$//')
+    case "$INNER" in
+      *" 되돌리기") NEW_TITLE="revert : $(cut_chars "${INNER% 되돌리기}" 70) 다시 적용" ;;
+      *" 다시 적용") NEW_TITLE="revert : $(cut_chars "${INNER% 다시 적용}" 70) 되돌리기" ;;
+      "") NEW_TITLE="revert : 커밋 되돌리기" ;;
+      *) NEW_TITLE="revert : $(cut_chars "$INNER" 70) 되돌리기" ;;
+    esac ;;
+esac
+if [ -n "$SRC" ]; then
+  NEW_TITLE="merge : $(cut_chars "${SRC#origin/}" 60) 최신 내용 반영"
+fi
+
+TITLE_LINE=$(awk '/^[[:space:]]*#/{next} NF{print NR; exit}' "$COMMIT_MSG_FILE")
+
+if [ -n "$TITLE_LINE" ]; then
+  RAW=$(sed -n "${TITLE_LINE}p" "$COMMIT_MSG_FILE")
+  [ -n "$NEW_TITLE" ] && RAW="$NEW_TITLE"
+
+  REVIEW=""
+  case "$RAW" in
+    *[[:space:]]\;c|*[[:space:]]\;[[:space:]]c) REVIEW=" (클로드 리뷰 반영 수정)" ;;
+    *[[:space:]]\;r|*[[:space:]]\;[[:space:]]r) REVIEW=" (코드래빗 리뷰 반영 수정)" ;;
+    *[[:space:]]\;t|*[[:space:]]\;[[:space:]]t) REVIEW=" (팀원 피드백 반영 수정)" ;;
+  esac
+  [ -n "$REVIEW" ] && RAW=$(printf '%s' "$RAW" | sed -E 's/[[:space:]]+;[[:space:]]*[crt][[:space:]]*$//')
+
+  HEAD_RE='^([a-z]+[0-9]?)[[:space:]]*(\(([a-z,]*)\))?[[:space:]]*[:;][[:space:]]*(.*)$'
+  KEY=$(printf '%s' "$RAW" | sed -nE "s/$HEAD_RE/\1/p")
+  SCOPE=$(printf '%s' "$RAW" | sed -nE "s/$HEAD_RE/\3/p")
+  DESC=$(printf '%s' "$RAW" | sed -nE "s/$HEAD_RE/\4/p")
+
+  TYPE=""; STAGE=""
+  case "$KEY" in
+    t1) TYPE=test; STAGE=red ;;
+    f1) TYPE=feat; STAGE=green ;;
+    x1) TYPE=fix; STAGE=green ;;
+    r1) TYPE=refactor; STAGE=blue ;;
+    f) TYPE=feat ;; x) TYPE=fix ;; c) TYPE=chore ;; r) TYPE=refactor ;;
+    d) TYPE=docs ;; t) TYPE=test ;;
+    dp|y) TYPE=deploy ;;
+    feat|fix|refactor|docs|chore|test|deploy|merge|revert) TYPE=$KEY ;;
+  esac
+
+  if [ -n "$TYPE" ]; then
+    case "$DESC" in
+      "[RED]"*|"[GREEN]"*|"[BLUE]"*|"[red]"*|"[green]"*|"[blue]"*)
+        STAGE=$(printf '%s' "$DESC" | sed -E 's/^\[([A-Za-z]+)\].*/\1/' | tr 'A-Z' 'a-z')
+        DESC=$(printf '%s' "$DESC" | sed -E 's/^\[[A-Za-z]+\][[:space:]]*//') ;;
+    esac
+    ISSUE_IN=$(printf '%s' "$DESC" | sed -nE 's/.*\[#([0-9]+)\][[:space:]]*$/\1/p')
+    DESC=$(printf '%s' "$DESC" | sed -E 's/[[:space:]]*\[#[0-9]+\][[:space:]]*$//')
+
+    if [ -z "$SCOPE" ] && [ "$TYPE" != merge ] && [ "$TYPE" != revert ]; then
+      SCOPE=$(detect_scope)
+    fi
+
+    BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null)
+    ISSUE_NUM=$(printf '%s' "$BRANCH" | sed -nE 's#^[a-z]+/([a-z]+-)?([0-9]+)-.*#\2#p')
+    [ -z "$ISSUE_NUM" ] && ISSUE_NUM="$ISSUE_IN"
+
+    NEW="$TYPE"
+    [ -n "$SCOPE" ] && NEW="$NEW($SCOPE)"
+    NEW="$NEW : "
+    [ -n "$STAGE" ] && NEW="$NEW[$STAGE] "
+    NEW="$NEW$DESC$REVIEW"
+    [ -n "$ISSUE_NUM" ] && NEW="$NEW [#$ISSUE_NUM]"
+
+    NEW="$NEW" awk -v ln="$TITLE_LINE" 'NR == ln { print ENVIRON["NEW"]; next } { print }' \
+      "$COMMIT_MSG_FILE" > "${COMMIT_MSG_FILE}.tmp" && mv "${COMMIT_MSG_FILE}.tmp" "$COMMIT_MSG_FILE"
+  fi
+fi
+
+TITLE=$(grep -vE '^[[:space:]]*#' "$COMMIT_MSG_FILE" | sed '/^[[:space:]]*$/d' | head -n 1)
+
+print_examples() {
+  echo "단축키 (타입 글자 + ; 또는 :)  ※ 괄호 안 도메인과 [#이슈번호]는 자동으로 붙음"
+  echo "  f; 회원가입 API 추가        → feat(user) : 회원가입 API 추가 [#12]"
+  echo "  x; 중복 가입 오류 수정       → fix(user) : 중복 가입 오류 수정 [#12]"
+  echo "  r; 회원 서비스 구조 정리     → refactor(user) : …"
+  echo "  d; README 실행 방법 추가     → docs(readme) : …"
+  echo "  d; 클로드 규칙 추가          → docs(claude) : …"
+  echo "  c; 의존성 정리              → chore(etc) : …"
+  echo "  t; 회원가입 테스트 추가      → test(user) : …"
+  echo "  dp; 또는 y; 배포 순서 변경  → deploy(cd) : …"
+  echo ""
+  echo "TDD 단계 단축키:"
+  echo "  t1; 회원가입 테스트 작성     → test(user) : [red] 회원가입 테스트 작성 [#12]"
+  echo "  f1; 회원가입 구현            → feat(user) : [green] 회원가입 구현 [#12]"
+  echo "  x1; 중복 가입 오류 수정      → fix(user) : [green] …"
+  echo "  r1; 회원가입 코드 정리       → refactor(user) : [blue] …"
+  echo ""
+  echo "도메인을 직접 정하고 싶으면 괄호로: f(playlist); 재생목록 추가"
+  echo "리뷰 반영: 제목 끝에 ;c(클로드) ;r(코드래빗) ;t(팀원)"
+}
+
+if [ -z "$TITLE" ]; then
+  echo ""
+  echo "커밋 메시지를 입력해주세요."
+  echo ""
+  print_examples
+  echo ""
+  exit 1
+fi
+
+TITLE_LENGTH=$(char_len "$TITLE")
+if [ "$TITLE_LENGTH" -gt "$MAX_LEN" ]; then
+  echo ""
+  echo "커밋 제목은 ${MAX_LEN}자 이하로 작성해주세요."
+  echo "현재 글자 수: $TITLE_LENGTH"
+  echo "현재 제목: $TITLE"
+  echo ""
+  exit 1
+fi
+
+if ! printf '%s' "$TITLE" | grep -Eq "^($TYPES)(\([a-z,]+\))? : (\[(red|green|blue)\] )?.+"; then
+  echo ""
+  echo "커밋 메시지 형식이 올바르지 않습니다."
+  echo "형식: 타입(도메인) : [TDD 단계] 설명 [#이슈번호]"
+  echo ""
+  print_examples
+  echo ""
+  echo "현재 입력된 커밋 메시지:"
+  echo "  $TITLE"
+  echo ""
+  exit 1
+fi
+
+STAGE_ERROR=""
+case "$TITLE" in
+  test*": [red] "*|feat*": [green] "*|fix*": [green] "*|refactor*": [blue] "*) ;;
+  *": [red] "*) STAGE_ERROR="red(t1)는 실패하는 테스트를 쓰는 단계라 test 타입만 쓸 수 있습니다." ;;
+  *": [green] "*) STAGE_ERROR="green(f1/x1)은 테스트를 통과시키는 단계라 feat 또는 fix 타입만 쓸 수 있습니다." ;;
+  *": [blue] "*) STAGE_ERROR="blue(r1)는 동작을 바꾸지 않고 정리하는 단계라 refactor 타입만 쓸 수 있습니다." ;;
+esac
+if [ -n "$STAGE_ERROR" ]; then
+  echo ""
+  echo "TDD 단계와 커밋 타입이 맞지 않습니다."
+  echo "  $STAGE_ERROR"
+  echo "  현재 제목: $TITLE"
+  echo ""
+  exit 1
+fi
+
+exit 0

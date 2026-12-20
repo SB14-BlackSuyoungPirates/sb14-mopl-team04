@@ -28,8 +28,14 @@ jobs:
               notification: 'notification:알림',
               watch: 'watch:시청',
             };
-            // 도메인 분담 확정 후 'GitHub아이디': '도메인키' 형태로 채워 넣으면 동률 시 작성자 도메인을 우선 선택함
-            const OWNERS = {};
+            // 바뀐 파일 수가 같은 도메인이 여러 개면 PR 작성자의 대표 도메인을 우선 선택함
+            const OWNERS = {
+              'Hanna-log': 'auth',
+              yyy2724: 'content',
+              'SB-14-KSJ': 'watch',
+              'Smil-limS': 'playlist',
+              Ssu126: 'review',
+            };
             const COMMON = 'common:공통';
             const pr = context.payload.pull_request;
             const labelNames = (labels) => labels.map((l) => (typeof l === 'string' ? l : l.name));

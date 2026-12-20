@@ -33,7 +33,13 @@
     "daily-scrum"
   ],
   "defaultMilestone": "auto",
-  "assigneeDomains": {},
+  "assigneeDomains": {
+    "Hanna-log": ["auth", "user"],
+    "yyy2724": ["content"],
+    "SB-14-KSJ": ["watch", "notification"],
+    "Smil-limS": ["playlist", "dm", "content"],
+    "Ssu126": ["infra", "review", "follow", "auth"]
+  },
   "domains": {
     "인프라": [
       ".github/workflows/deploy",

@@ -1,0 +1,40 @@
+language: "ko-KR"
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  collapse_walkthrough: true
+  poem: false
+  auto_review:
+    enabled: false
+    drafts: false
+    base_branches:
+      - develop
+      - main
+  path_filters:
+    - "!build/**"
+    - "!.gradle/**"
+    - "!gradle/**"
+    - "!gradlew"
+    - "!gradlew.bat"
+    - "!src/main/resources/static/**"
+    - "!.teamai/**"
+    - "!k6/**"
+    - "!*.md"
+  path_instructions:
+    - path: "src/main/java/**/*.java"
+      instructions: |
+        - Spring Boot 4 / Java 25 기준으로 리뷰해 주세요.
+        - 버그, 트랜잭션 경계(@Transactional), N+1 쿼리, 동시성/분산 환경(다중 서버 2대 이상, Redis, Kafka, ShedLock) 안전성을 우선 점검해 주세요.
+        - 요청 DTO의 Bean Validation(@Valid) 누락 여부와 MoplException / ErrorType 일관성을 확인해 주세요.
+        - 단순 스타일·포맷(Spotless/Checkstyle 영역)은 건너뛰고 실질적인 문제 위주로 코멘트해 주세요.
+    - path: "src/main/resources/db/migration/**/*.sql"
+      instructions: |
+        - Flyway 마이그레이션 파일이 기존 데이터·엔티티(@Entity)와 일치하는지, 운영 DB 무중단 적용 시 위험한 DDL이 없는지 점검해 주세요.
+    - path: "src/test/java/**/*.java"
+      instructions: |
+        - 정상 케이스뿐 아니라 경계값·예외 케이스가 충분히 검증되고 있는지, 테스트 간 상태 격리가 잘 되어 있는지 확인해 주세요.
+
+chat:
+  auto_reply: true

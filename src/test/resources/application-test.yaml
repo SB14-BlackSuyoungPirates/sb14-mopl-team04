@@ -1,0 +1,1 @@
+# DB 설정(Flyway 켜기 · validate)은 application.yaml 공통 설정을 그대로 씀

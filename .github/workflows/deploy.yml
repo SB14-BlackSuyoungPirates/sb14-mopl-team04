@@ -1,0 +1,397 @@
+name: "[CD] 운영 자동 배포"
+
+on:
+  # develop CI 통과 후 자동 배포
+  workflow_run:
+    workflows: [ "CI · 빌드 · 테스트 · 커버리지" ]
+    types: [ completed ]
+    branches: [ develop ]
+  workflow_dispatch: # 수동 재배포 (develop 전용)
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+  ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+  ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+  ECS_TASK_DEFINITION: ${{ vars.ECS_TASK_DEFINITION }}
+  ECS_CONTAINER_NAME: ${{ vars.ECS_CONTAINER_NAME || 'mopl-app' }}
+
+jobs:
+  # 최신 커밋만 배포 진행 (예전 커밋이 최신 코드를 덮어쓰는 것 방지)
+  check-latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # AWS 클러스터 설정(ECS_CLUSTER)이 없으면 배포를 실행하지 않고 건너뜀
+    if: ${{ vars.ECS_CLUSTER != '' && (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      is_latest: ${{ steps.resolve.outputs.is_latest }}
+    steps:
+      - name: 배포 대상 커밋이 develop 최신 커밋인지 확인
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 후속 커밋이 문서(*.md, docs/**)뿐이면 코드 동일로 간주
+          only_docs_after() {
+            CMP=$(gh api "repos/${{ github.repository }}/compare/$1...$2" \
+              --jq '[.status, (.files[]?.filename)] | .[]') || return 1
+            [ "$(printf '%s\n' "$CMP" | head -n 1)" = "ahead" ] || return 1
+            # compare API 상한(300개) 도달 시 문서 전용 판정 제외
+            [ "$(printf '%s\n' "$CMP" | tail -n +2 | grep -c .)" -lt 300 ] || return 1
+            ! printf '%s\n' "$CMP" | tail -n +2 | grep -vqE '\.md$|^docs/'
+          }
+          TARGET_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+
+          # 수동 배포는 develop 브랜치만 허용 (최신 커밋 검사 생략)
+          if [ "${{ github.event_name }}" != "workflow_run" ]; then
+            if [ "${{ github.ref }}" != "refs/heads/develop" ]; then
+              echo "::error::수동 배포는 develop 브랜치에서만 실행할 수 있습니다. (선택한 브랜치: $GITHUB_REF_NAME)"
+              exit 1
+            fi
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LATEST_SHA=$(gh api "repos/${{ github.repository }}/branches/develop" --jq .commit.sha)
+          if [ "$TARGET_SHA" = "$LATEST_SHA" ] || only_docs_after "$TARGET_SHA" "$LATEST_SHA"; then
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::배포 대상($TARGET_SHA)이 develop 최신 커밋($LATEST_SHA)이 아니라 배포를 건너뜁니다. (더 늦게 push된 커밋이 이미 배포됐거나 배포 중)"
+          fi
+
+  deploy:
+    needs: check-latest
+    if: needs.check-latest.outputs.is_latest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40 # 빌드 + ECS 배포 완료 대기(최대 30분)를 고려해 40분으로 설정
+    outputs:
+      failed_step: ${{ steps.failure-info.outputs.failed_step }}
+      fail_reason: ${{ steps.failure-info.outputs.fail_reason }}
+    # ECS 서비스 단위 동시 배포 방지 (신규 배포 시 이전 배포 취소)
+    concurrency:
+      group: deploy-ecs-${{ vars.ECS_SERVICE }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check-latest.outputs.sha }}
+
+      - name: Configure AWS credentials (OIDC)
+        id: aws-auth
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2
+
+      - name: ECR 동일 태그 이미지 존재 여부 확인
+        id: check-ecr-image
+        env:
+          IMAGE_TAG: ${{ needs.check-latest.outputs.sha }}
+        run: |
+          # ECR 불변(IMMUTABLE) 태그: 이미 푸시된 커밋 이미지는 재사용, latest 태그 미사용
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+              --image-ids imageTag="$IMAGE_TAG" > /dev/null 2>&1; then
+            echo "이미지 $IMAGE_TAG 가 ECR에 이미 있어서 빌드·push를 건너뜁니다."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        id: setup-buildx
+        if: steps.check-ecr-image.outputs.exists != 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push image
+        id: build-push
+        if: steps.check-ecr-image.outputs.exists != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          provenance: false
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ needs.check-latest.outputs.sha }}
+          cache-from: type=gha,scope=mopl-docker
+          cache-to: type=gha,scope=mopl-docker,mode=max
+
+      - name: Download current task definition
+        id: download-td
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition $ECS_TASK_DEFINITION \
+            --query taskDefinition \
+            > task-definition.json
+
+      - name: Fill in new image in task definition
+        id: task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@8d79160660ad39c402a16e5fc7cd2a32e8f7d6b7 # v1
+        with:
+          task-definition: task-definition.json
+          container-name: ${{ env.ECS_CONTAINER_NAME }}
+          image: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ needs.check-latest.outputs.sha }}
+
+      - name: 배포 직전 최신 커밋 재확인
+        id: recheck
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ needs.check-latest.outputs.sha }}
+        run: |
+          only_docs_after() {
+            CMP=$(gh api "repos/${{ github.repository }}/compare/$1...$2" \
+              --jq '[.status, (.files[]?.filename)] | .[]') || return 1
+            [ "$(printf '%s\n' "$CMP" | head -n 1)" = "ahead" ] || return 1
+            [ "$(printf '%s\n' "$CMP" | tail -n +2 | grep -c .)" -lt 300 ] || return 1
+            ! printf '%s\n' "$CMP" | tail -n +2 | grep -vqE '\.md$|^docs/'
+          }
+          LATEST_SHA=$(gh api "repos/${{ github.repository }}/branches/develop" --jq .commit.sha)
+          if [ "$TARGET_SHA" != "$LATEST_SHA" ] && ! only_docs_after "$TARGET_SHA" "$LATEST_SHA"; then
+            echo "::notice::배포 대상(${TARGET_SHA:0:7})보다 최신 커밋(${LATEST_SHA:0:7})이 있어 그 배포에 양보합니다."
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy to ECS
+        id: deploy
+        if: ${{ steps.recheck.outputs.superseded != 'true' }}
+        uses: aws-actions/amazon-ecs-deploy-task-definition@a00d4d57ac0de1a99b39fe469f3d898d38717c2b # v2
+        with:
+          task-definition: ${{ steps.task-def.outputs.task-definition }}
+          service: ${{ env.ECS_SERVICE }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: 배포 실패 원인 출력
+        id: failure-diag
+        if: ${{ failure() && steps.deploy.outcome == 'failure' }}
+        shell: bash
+        run: |
+          set +e
+          echo "::group::ECS 서비스 최근 이벤트 (10개)"
+          EVENTS_JSON=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].events[:10]' --output json 2>/dev/null || echo '[]')
+          echo "$EVENTS_JSON" | jq -r '.[] | "\(.createdAt)\t\(.message)"'
+          echo "::endgroup::"
+
+          echo "::group::멈춘 태스크 사유 (최근 5개)"
+          TASKS=$(aws ecs list-tasks --cluster "$ECS_CLUSTER" --service-name "$ECS_SERVICE" \
+            --desired-status STOPPED --query 'taskArns[:100]' --output text 2>/dev/null)
+          STOPPED_JSON='[]'
+          if [ -n "$TASKS" ] && [ "$TASKS" != "None" ]; then
+            STOPPED_JSON=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks $TASKS \
+              --query 'reverse(sort_by(tasks, &stoppedAt))[:5].{stoppedAt:stoppedAt,reason:stoppedReason,containers:containers[].{name:name,exitCode:exitCode,reason:reason}}' \
+              --output json 2>/dev/null || echo '[]')
+            echo "$STOPPED_JSON"
+          else
+            echo "멈춘 태스크가 없습니다."
+          fi
+          echo "::endgroup::"
+
+          # 디스코드 알림용 핵심 실패 사유 요약 (민감정보가 섞일 수 있는 앱 로그는 제외)
+          LATEST_EVENT=$(echo "$EVENTS_JSON" | jq -r '.[0].message // empty' 2>/dev/null)
+          LATEST_STOP=$(echo "$STOPPED_JSON" | jq -r '
+            .[0] | select(. != null) |
+            ([.reason // empty] + [.containers[]? | select(.exitCode != null and .exitCode != 0) | "\(.name) exitCode=\(.exitCode)\(if .reason then " (\(.reason))" else "" end)"]) |
+            join(" / ")
+          ' 2>/dev/null)
+          SUMMARY=""
+          [ -n "$LATEST_STOP" ] && SUMMARY="멈춘 태스크: ${LATEST_STOP}"
+          if [ -n "$LATEST_EVENT" ]; then
+            [ -n "$SUMMARY" ] && SUMMARY="${SUMMARY}"$'\n'
+            SUMMARY="${SUMMARY}최근 ECS 이벤트: ${LATEST_EVENT}"
+          fi
+          {
+            echo "reason<<REASON_EOF"
+            printf '%s\n' "${SUMMARY:0:800}"
+            echo "REASON_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          # 공개 저장소 민감정보 노출 방지를 위해 Actions 로그에 앱 로그 본문은 출력하지 않음
+
+      - name: 배포 요약표
+        if: ${{ always() }}
+        env:
+          TARGET_SHA: ${{ needs.check-latest.outputs.sha }}
+          TASK_DEF_ARN: ${{ steps.deploy.outputs.task-definition-arn }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          SUPERSEDED: ${{ steps.recheck.outputs.superseded }}
+        run: |
+          [ "$SUPERSEDED" = "true" ] && DEPLOY_OUTCOME=superseded
+          case "$DEPLOY_OUTCOME" in
+            success) RESULT="✅ 성공" ;;
+            failure) RESULT="❌ 실패 (원인은 '배포 실패 원인 출력' 단계 로그)" ;;
+            cancelled) RESULT="⏹️ 취소" ;;
+            superseded) RESULT="⏭️ 더 최신 커밋 배포에 양보함" ;;
+            *) RESULT="⏭️ 배포 단계까지 가지 않음" ;;
+          esac
+          {
+            echo "### 🚀 배포 요약"
+            echo ""
+            echo "| 항목 | 값 |"
+            echo "| --- | --- |"
+            echo "| 결과 | $RESULT |"
+            echo "| 커밋 | \`${TARGET_SHA:0:7}\` |"
+            echo "| 이미지 태그 | \`${TARGET_SHA}\` |"
+            echo "| 태스크 정의 | \`${TASK_DEF_ARN##*/}\` |"
+            echo "| 클러스터 / 서비스 | \`$ECS_CLUSTER\` / \`$ECS_SERVICE\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 오래된 ECR 이미지 정리 (최신 2개만 보존)
+        id: cleanup-ecr
+        if: ${{ steps.recheck.outputs.superseded != 'true' }}
+        # 배포 성공 후에만 정리 (실패 시 기존 운영 이미지 보호)
+        shell: bash
+        run: |
+          IMAGES=$(aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --region "$AWS_REGION" \
+            --output json \
+            | jq '[.imageDetails[]
+                   | select(.imageTags != null)
+                   | {imageDigest, imagePushedAt}]
+                  | sort_by(.imagePushedAt)
+                  | map(.imageDigest)')
+
+          TOTAL=$(echo "$IMAGES" | jq 'length')
+          KEEP=2
+          DELETE_COUNT=$((TOTAL - KEEP))
+
+          if [ "$DELETE_COUNT" -gt 0 ]; then
+            DELETE_DIGESTS=$(echo "$IMAGES" | jq -c ".[0:$DELETE_COUNT]")
+            # ECR batch-delete-image 상한(100개) 단위 분할 삭제
+            echo "$DELETE_DIGESTS" | jq -c '[range(0; length; 100) as $i | .[$i:$i+100]][]' \
+              | while read -r BATCH; do
+                  IMAGE_IDS=$(echo "$BATCH" | jq -c '[.[] | {imageDigest: .}]')
+                  RESULT=$(aws ecr batch-delete-image \
+                    --repository-name "$ECR_REPOSITORY" \
+                    --region "$AWS_REGION" \
+                    --image-ids "$IMAGE_IDS")
+                  FAILURE_COUNT=$(echo "$RESULT" | jq '.failures | length')
+                  if [ "$FAILURE_COUNT" -gt 0 ]; then
+                    echo "::error::ECR 이미지 삭제 실패: $(echo "$RESULT" | jq -c '.failures')"
+                    exit 1
+                  fi
+                done
+          fi
+
+      - name: 실패 단계·사유 정리
+        id: failure-info
+        if: ${{ failure() }}
+        env:
+          OUT_AUTH: ${{ steps.aws-auth.outcome }}
+          OUT_ECR_LOGIN: ${{ steps.login-ecr.outcome }}
+          OUT_CHECK_ECR: ${{ steps.check-ecr-image.outcome }}
+          OUT_BUILDX: ${{ steps.setup-buildx.outcome }}
+          OUT_BUILD: ${{ steps.build-push.outcome }}
+          OUT_DOWNLOAD_TD: ${{ steps.download-td.outcome }}
+          OUT_TASK_DEF: ${{ steps.task-def.outcome }}
+          OUT_RECHECK: ${{ steps.recheck.outcome }}
+          OUT_DEPLOY: ${{ steps.deploy.outcome }}
+          OUT_CLEANUP: ${{ steps.cleanup-ecr.outcome }}
+          ECS_REASON: ${{ steps.failure-diag.outputs.reason }}
+        run: |
+          if [ "$OUT_AUTH" = "failure" ]; then
+            STEP="AWS OIDC 인증"
+            REASON="AWS 역할 인증에 실패했습니다. AWS_ROLE_ARN 및 OIDC 신뢰 정책을 확인해 주세요."
+          elif [ "$OUT_ECR_LOGIN" = "failure" ]; then
+            STEP="Amazon ECR 로그인"
+            REASON="ECR 로그인에 실패했습니다. 배포 역할의 ECR 권한과 리전을 확인해 주세요."
+          elif [ "$OUT_CHECK_ECR" = "failure" ] || [ "$OUT_BUILDX" = "failure" ] || [ "$OUT_BUILD" = "failure" ]; then
+            STEP="Docker 빌드 · ECR 푸시"
+            REASON="Docker 이미지 빌드 또는 ECR 푸시에 실패했습니다. 빌드 로그를 확인해 주세요."
+          elif [ "$OUT_DOWNLOAD_TD" = "failure" ] || [ "$OUT_TASK_DEF" = "failure" ]; then
+            STEP="ECS 태스크 정의 조회 · 렌더링"
+            REASON="ECS 태스크 정의를 불러오거나 이미지 주소를 갱신하지 못했습니다. ECS_TASK_DEFINITION·ECS_CONTAINER_NAME을 확인해 주세요."
+          elif [ "$OUT_RECHECK" = "failure" ]; then
+            STEP="배포 직전 최신 커밋 확인"
+            REASON="GitHub API로 develop 최신 커밋을 확인하는 중 오류가 발생했습니다."
+          elif [ "$OUT_DEPLOY" = "failure" ]; then
+            STEP="ECS 서비스 배포 · 안정화"
+            REASON="${ECS_REASON:-ECS 서비스가 시간 내에 안정화되지 않았습니다. 액션 로그의 '배포 실패 원인 출력'을 확인해 주세요.}"
+          elif [ "$OUT_CLEANUP" = "failure" ]; then
+            STEP="오래된 ECR 이미지 정리"
+            REASON="서비스 배포는 완료됐으나 오래된 ECR 이미지 정리 중 오류가 발생했습니다."
+          else
+            STEP="배포 워크플로 오류"
+            REASON="배포 단계 실행 중 오류가 발생했습니다. 액션 로그를 확인해 주세요."
+          fi
+
+          {
+            echo "failed_step=$STEP"
+            echo "fail_reason<<REASON_EOF"
+            printf '%s\n' "${REASON:0:900}"
+            echo "REASON_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  notify-failure:
+    needs: [check-latest, deploy]
+    if: ${{ always() && (needs.check-latest.result == 'failure' || needs.deploy.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 배포 실패 디스코드 알림 전송
+        env:
+          DISCORD_WEBHOOK_URL_DEPLOY_FAIL: ${{ secrets.DISCORD_WEBHOOK_URL_DEPLOY_FAIL }}
+          DISCORD_WEBHOOK_URL_ALL: ${{ secrets.DISCORD_WEBHOOK_URL_ALL }}
+          TARGET_SHA: ${{ needs.check-latest.outputs.sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+          CHECK_RESULT: ${{ needs.check-latest.result }}
+          FAILED_STEP: ${{ needs.deploy.outputs.failed_step }}
+          FAIL_REASON: ${{ needs.deploy.outputs.fail_reason }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL_DEPLOY_FAIL" ] && [ -z "$DISCORD_WEBHOOK_URL_ALL" ]; then
+            echo "::warning::디스코드 웹훅 시크릿이 없어 배포 실패 알림을 건너뜁니다."
+            exit 0
+          fi
+
+          if [ "$CHECK_RESULT" = "failure" ]; then
+            FAILED_STEP="최신 커밋 · 브랜치 확인"
+            FAIL_REASON="수동 배포 브랜치가 develop이 아니거나 최신 커밋 확인 중 오류가 발생했습니다."
+          fi
+          FAILED_STEP="${FAILED_STEP:-배포 워크플로 오류}"
+          FAIL_REASON="${FAIL_REASON:-자세한 원인은 제목 링크의 액션 로그에서 확인해 주세요.}"
+
+          PAYLOAD=$(jq -n \
+            --arg title "🚨 ECS 배포 실패 | ${REPO}" \
+            --arg url "$RUN_URL" \
+            --arg step "$FAILED_STEP" \
+            --arg reason "${FAIL_REASON:0:900}" \
+            --arg sha "\`${TARGET_SHA:0:7}\`" \
+            --arg target "\`${ECS_CLUSTER}\` / \`${ECS_SERVICE}\`" \
+            --arg actor "$ACTOR" \
+            '{
+              embeds: [{
+                title: $title,
+                url: $url,
+                description: "제목 링크를 누르면 전체 실행 로그로 이동합니다.",
+                color: 15158332,
+                fields: [
+                  {name: "❌ 실패 단계", value: $step, inline: false},
+                  {name: "💬 실패 사유", value: $reason, inline: false},
+                  {name: "🔖 커밋", value: $sha, inline: true},
+                  {name: "👤 실행자", value: $actor, inline: true},
+                  {name: "☁️ 대상 서비스", value: $target, inline: false}
+                ],
+                footer: {text: "Mopl Bot"}
+              }]
+            }')
+
+          FAILED=0
+          for WEBHOOK_URL in "$DISCORD_WEBHOOK_URL_DEPLOY_FAIL" "$DISCORD_WEBHOOK_URL_ALL"; do
+            [ -z "$WEBHOOK_URL" ] && continue
+            echo "$PAYLOAD" | curl -sS --fail --retry 3 --retry-delay 2 --max-time 15 -H "Content-Type: application/json" -d @- "$WEBHOOK_URL" || FAILED=1
+          done
+          exit $FAILED

@@ -1,0 +1,129 @@
+{
+  "events": [
+    {
+      "label": "중간 발표",
+      "at": "2027-01-08T13:00:00+09:00",
+      "tentative": true,
+      "countdownUrl": "https://indify.co/widgets/live/countdown/noYPKoxbA6vjOGT2V1fA"
+    },
+    {
+      "label": "최종 발표",
+      "at": "2027-01-28T09:00:00+09:00",
+      "countdownUrl": "https://indify.co/widgets/live/countdown/HcT0Wp9LDbDDPlb207QA"
+    }
+  ],
+  "names": {
+    "Hanna-log": "승현",
+    "Ssu126": "수영",
+    "SB-14-KSJ": "세중",
+    "yyy2724": "양현",
+    "Smil-limS": "상엽"
+  },
+  "progressOrder": [
+    "공통",
+    "Ssu126",
+    "SB-14-KSJ",
+    "yyy2724",
+    "Smil-limS",
+    "Hanna-log"
+  ],
+  "progressExcludeLabels": [
+    "meeting",
+    "question",
+    "daily-scrum"
+  ],
+  "defaultMilestone": "auto",
+  "assigneeDomains": {},
+  "domains": {
+    "인프라": [
+      ".github/workflows/deploy",
+      "dockerfile",
+      ".dockerignore",
+      "compose.yaml",
+      "compose-",
+      "docker-compose",
+      "nginx/",
+      "monitoring/",
+      "infra/",
+      "actuatoraccessfilter"
+    ],
+    "워크플로": [
+      ".github/",
+      ".githooks/",
+      ".teamai/",
+      ".claude/",
+      ".agents/",
+      ".codex/",
+      ".coderabbit.yaml",
+      "scripts/pre-commit"
+    ],
+    "인증": [
+      "/mopl/auth/",
+      "/global/security/",
+      "securityconfig",
+      "passwordencoderconfig",
+      "securityerrorresponder"
+    ],
+    "사용자": [
+      "/mopl/user/"
+    ],
+    "콘텐츠": [
+      "/mopl/content/"
+    ],
+    "플레이리스트": [
+      "/mopl/playlist/"
+    ],
+    "리뷰": [
+      "/mopl/review/"
+    ],
+    "팔로우": [
+      "/mopl/follow/"
+    ],
+    "DM": [
+      "/mopl/dm/"
+    ],
+    "알림": [
+      "/mopl/notification/"
+    ],
+    "시청": [
+      "/mopl/watch/"
+    ],
+    "설정": [
+      "build.gradle",
+      "settings.gradle",
+      "gradlew",
+      "gradle/",
+      "src/main/resources/application",
+      "src/test/resources/application",
+      "logback-spring.xml",
+      "/db/migration/",
+      "config/",
+      "/global/config/",
+      "/mopl/architecture/",
+      "/mopl/schema/",
+      "/mopl/support/",
+      "testcontainersconfiguration",
+      "moplapplication",
+      "testmoplapplication",
+      ".editorconfig",
+      ".gitattributes",
+      ".gitignore",
+      ".env.example",
+      "lombok.config",
+      "codecov.yml",
+      "src/main/resources/static/"
+    ],
+    "공통": [
+      "/global/",
+      "k6/"
+    ]
+  },
+  "calendarFrom": "2026-11",
+  "milestones": [
+    {
+      "title": "정식 시작 · 개발 시작",
+      "date": "2026-12-21",
+      "kind": "발표"
+    }
+  ]
+}

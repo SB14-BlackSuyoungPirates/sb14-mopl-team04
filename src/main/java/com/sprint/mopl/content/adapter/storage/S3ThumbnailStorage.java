@@ -37,5 +37,7 @@ public class S3ThumbnailStorage implements ThumbnailStorage {
     }
 
     @Override
-    public void delete(String url) {}
+    public void delete(String url) {
+        // TODO: 생성 실패 시 정리와 썸네일 교체에 필요 — 아직 구현 전이라 호출해도 파일이 지워지지 않음
+    }
 }

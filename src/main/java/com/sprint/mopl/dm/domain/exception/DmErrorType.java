@@ -11,6 +11,8 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum DmErrorType implements ErrorType {
     CONVERSATION_NOT_FOUND(HttpStatus.NOT_FOUND, Level.WARN, "대화를 찾을 수 없습니다"),
+    CONVERSATION_ACCESS_DENIED(HttpStatus.FORBIDDEN, Level.WARN, "대화방에 접근할 권한이 없습니다"),
+    TARGET_USER_NOT_FOUND(HttpStatus.NOT_FOUND, Level.WARN, "대화 상대를 찾을 수 없습니다"),
     DIRECT_MESSAGE_NOT_FOUND(HttpStatus.NOT_FOUND, Level.WARN, "메시지를 찾을 수 없습니다");
 
     private final HttpStatus status;

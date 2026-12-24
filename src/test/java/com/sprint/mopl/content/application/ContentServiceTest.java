@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
+import static org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED;
+import static org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK;
 
 import com.sprint.mopl.content.adapter.persistence.ContentRepository;
 import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
@@ -15,6 +17,8 @@ import com.sprint.mopl.content.domain.Content;
 import com.sprint.mopl.content.domain.ContentSource;
 import com.sprint.mopl.global.type.ContentType;
 import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -25,6 +29,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,6 +43,17 @@ class ContentServiceTest {
     @Mock private ThumbnailStorage thumbnailStorage;
 
     @InjectMocks private ContentService contentService;
+
+    // 단위 테스트에는 실제 트랜잭션이 없어서, 서비스가 롤백 콜백을 등록할 수 있도록 직접 열어 줌
+    @BeforeEach
+    void openTransactionSynchronization() {
+        TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @AfterEach
+    void closeTransactionSynchronization() {
+        TransactionSynchronizationManager.clearSynchronization();
+    }
 
     @Nested
     @DisplayName("콘텐츠 생성 — 썸네일 처리")
@@ -138,26 +155,51 @@ class ContentServiceTest {
         }
     }
 
+    // save()는 커밋 때 실제로 실행되므로 try-catch가 아니라 트랜잭션 결과(롤백 여부)로 정리 여부를 판단한다
     @Nested
-    @DisplayName("콘텐츠 생성 — DB 저장 실패")
-    class SaveFailure {
+    @DisplayName("콘텐츠 생성 — 트랜잭션 결과에 따른 썸네일 정리")
+    class ThumbnailCleanup {
 
         @Test
-        @DisplayName("썸네일 없이 저장에 실패하면 지울 파일이 없으므로 저장소 삭제를 호출하지 않는다")
+        @DisplayName("썸네일을 올리지 않았으면 지울 파일이 없으므로 롤백되어도 삭제하지 않는다")
         void doesNotDeleteWhenNothingWasUploaded() {
-            given(contentRepository.save(any(Content.class)))
-                    .willThrow(new DataIntegrityViolationException("저장 실패"));
+            givenSaveReturnsSameContent();
 
-            assertThatThrownBy(() -> contentService.create(request(List.of("SF")), null))
-                    .isInstanceOf(DataIntegrityViolationException.class);
+            contentService.create(request(List.of("SF")), null);
+            completeTransaction(STATUS_ROLLED_BACK);
 
             then(thumbnailStorage).should(never()).delete(any());
         }
 
-        // [red] 아직 구현 전 — ContentService가 저장 실패 시 thumbnailStorage.delete(url)을 호출하면 통과한다
         @Test
-        @DisplayName("썸네일을 올린 뒤 저장에 실패하면, 올린 파일을 지우고 원래 예외를 다시 던진다")
-        void deletesUploadedThumbnailWhenSaveFails() {
+        @DisplayName("커밋에 성공하면 올린 썸네일을 지우지 않는다")
+        void keepsThumbnailWhenCommitted() {
+            givenSaveReturnsSameContent();
+            MultipartFile thumbnail = pngFile();
+            given(thumbnailStorage.upload(thumbnail)).willReturn(UPLOADED_URL);
+
+            contentService.create(request(List.of("SF")), thumbnail);
+            completeTransaction(STATUS_COMMITTED);
+
+            then(thumbnailStorage).should(never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("save()는 성공했지만 커밋 단계에서 롤백되면, 올린 썸네일을 한 번 지운다")
+        void deletesThumbnailWhenRolledBackAtCommit() {
+            givenSaveReturnsSameContent();
+            MultipartFile thumbnail = pngFile();
+            given(thumbnailStorage.upload(thumbnail)).willReturn(UPLOADED_URL);
+
+            contentService.create(request(List.of("SF")), thumbnail);
+            completeTransaction(STATUS_ROLLED_BACK);
+
+            then(thumbnailStorage).should().delete(UPLOADED_URL);
+        }
+
+        @Test
+        @DisplayName("save()에서 바로 실패해도 원래 예외를 그대로 던지고, 롤백되면 올린 썸네일을 한 번 지운다")
+        void deletesThumbnailWhenSaveFails() {
             MultipartFile thumbnail = pngFile();
             given(thumbnailStorage.upload(thumbnail)).willReturn(UPLOADED_URL);
             given(contentRepository.save(any(Content.class)))
@@ -165,8 +207,17 @@ class ContentServiceTest {
 
             assertThatThrownBy(() -> contentService.create(request(List.of("SF")), thumbnail))
                     .isInstanceOf(DataIntegrityViolationException.class);
+            completeTransaction(STATUS_ROLLED_BACK);
 
             then(thumbnailStorage).should().delete(UPLOADED_URL);
+        }
+    }
+
+    // 트랜잭션이 끝났을 때 Spring이 하는 일을 흉내 — 등록된 콜백에 결과를 알려 줌
+    private static void completeTransaction(int status) {
+        for (TransactionSynchronization synchronization :
+                TransactionSynchronizationManager.getSynchronizations()) {
+            synchronization.afterCompletion(status);
         }
     }
 

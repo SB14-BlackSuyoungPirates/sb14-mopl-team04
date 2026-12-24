@@ -16,6 +16,7 @@ import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
 import com.sprint.mopl.content.application.provided.ContentUseCase;
 import com.sprint.mopl.global.config.SecurityConfig;
 import com.sprint.mopl.global.exception.GlobalExceptionHandler;
+import com.sprint.mopl.global.exception.SecurityErrorResponder;
 import com.sprint.mopl.global.type.ContentType;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -33,12 +34,16 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.multipart.MultipartFile;
 
 @WebMvcTest(ContentController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+// 기본은 관리자로 요청 — 권한 검사를 통과해야 컨트롤러 동작을 볼 수 있음 (권한 자체는 Authorization에서 확인)
+@Import({SecurityConfig.class, SecurityErrorResponder.class, GlobalExceptionHandler.class})
+@WithMockUser(roles = "ADMIN")
 class ContentControllerTest {
 
     private static final String VALID_REQUEST =
@@ -203,6 +208,52 @@ class ContentControllerTest {
                     .andExpect(status().isUnsupportedMediaType());
 
             then(contentUseCase).should(never()).create(any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("POST /api/contents — 관리자 전용 (401·403)")
+    class Authorization {
+
+        @Test
+        @WithAnonymousUser
+        @DisplayName("로그인하지 않은 요청은 401이고 UseCase를 부르지 않는다")
+        void rejectsAnonymous() throws Exception {
+            mockMvc.perform(
+                            multipart("/api/contents")
+                                    .file(requestPart(VALID_REQUEST))
+                                    .file(thumbnailPart()))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.exceptionName").value("UNAUTHORIZED"));
+
+            then(contentUseCase).should(never()).create(any(), any());
+        }
+
+        @Test
+        @WithMockUser(roles = "USER")
+        @DisplayName("관리자가 아닌 사용자의 요청은 403이고 UseCase를 부르지 않는다")
+        void rejectsNonAdmin() throws Exception {
+            mockMvc.perform(
+                            multipart("/api/contents")
+                                    .file(requestPart(VALID_REQUEST))
+                                    .file(thumbnailPart()))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.exceptionName").value("FORBIDDEN"));
+
+            then(contentUseCase).should(never()).create(any(), any());
+        }
+
+        @Test
+        @WithAnonymousUser
+        @DisplayName("권한 검사가 요청 검증보다 먼저라, 내용이 틀린 요청도 비로그인이면 400이 아니라 401이다")
+        void checksAuthorizationBeforeValidation() throws Exception {
+            String blankTitle =
+                    """
+                    {"type":"movie","title":"","description":"꿈속의 꿈","tags":["SF"]}
+                    """;
+
+            mockMvc.perform(multipart("/api/contents").file(requestPart(blankTitle)))
+                    .andExpect(status().isUnauthorized());
         }
     }
 

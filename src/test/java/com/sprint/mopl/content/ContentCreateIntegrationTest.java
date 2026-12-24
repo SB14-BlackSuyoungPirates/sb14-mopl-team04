@@ -25,16 +25,24 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 // 요청 → 컨트롤러 → 서비스 → 실제 PostgreSQL까지 한 번에 확인 (S3만 가짜로 대체)
 @IntegrationTest
 @AutoConfigureMockMvc
+@WithMockUser(roles = "ADMIN")
 class ContentCreateIntegrationTest {
 
     private static final String UPLOADED_URL =
             "https://test-bucket.s3.ap-northeast-2.amazonaws.com/contents/uploaded";
+
+    private static final String VALID =
+            """
+            {"type":"movie","title":"인셉션","description":"꿈속의 꿈","tags":["SF"]}
+            """;
 
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -89,6 +97,7 @@ class ContentCreateIntegrationTest {
         assertThat(row.get("created_at")).isNotNull();
         assertThat(row.get("deleted_at")).isNull();
         assertThat(tagsOf(id)).containsExactlyInAnyOrder("SF", "스릴러");
+        then(thumbnailStorage).should(never()).delete(any());
     }
 
     @Test
@@ -153,6 +162,48 @@ class ContentCreateIntegrationTest {
                 .isZero();
     }
 
+    @Test
+    @DisplayName("save()는 통과했지만 커밋 때 DB 제약에 걸려 롤백되면, 올린 썸네일을 한 번 지우고 아무것도 저장하지 않는다")
+    void deletesUploadedThumbnailWhenCommitFails() throws Exception {
+        // thumbnail_url은 varchar(500) — 501자 URL은 INSERT가 실제로 나가는 커밋 시점에야 실패한다
+        String tooLongUrl = "https://cdn.example.com/contents/" + "a".repeat(468);
+        assertThat(tooLongUrl).hasSize(501);
+        given(thumbnailStorage.upload(any())).willReturn(tooLongUrl);
+
+        mockMvc.perform(multipart("/api/contents").file(requestPart(VALID)).file(thumbnailPart()))
+                .andExpect(status().is5xxServerError());
+
+        then(thumbnailStorage).should().delete(tooLongUrl);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contents", Long.class))
+                .isZero();
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("로그인하지 않은 요청은 401이고, 썸네일 업로드도 DB 저장도 일어나지 않는다")
+    void rejectsAnonymousWithoutSideEffects() throws Exception {
+        mockMvc.perform(multipart("/api/contents").file(requestPart(VALID)).file(thumbnailPart()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.exceptionName").value("UNAUTHORIZED"));
+
+        then(thumbnailStorage).should(never()).upload(any());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contents", Long.class))
+                .isZero();
+    }
+
+    @Test
+    @WithMockUser(roles = "USER")
+    @DisplayName("관리자가 아닌 사용자의 요청은 403이고, 썸네일 업로드도 DB 저장도 일어나지 않는다")
+    void rejectsNonAdminWithoutSideEffects() throws Exception {
+        mockMvc.perform(multipart("/api/contents").file(requestPart(VALID)).file(thumbnailPart()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.exceptionName").value("FORBIDDEN"));
+
+        then(thumbnailStorage).should(never()).upload(any());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contents", Long.class))
+                .isZero();
+    }
+
     private List<String> tagsOf(UUID contentId) {
         return jdbcTemplate.queryForList(
                 "SELECT name FROM tags WHERE content_id = ?", String.class, contentId);
@@ -164,5 +215,10 @@ class ContentCreateIntegrationTest {
                 "",
                 MediaType.APPLICATION_JSON_VALUE,
                 json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static MockMultipartFile thumbnailPart() {
+        return new MockMultipartFile(
+                "thumbnail", "poster.png", MediaType.IMAGE_PNG_VALUE, new byte[] {1, 2, 3});
     }
 }

@@ -10,6 +10,8 @@ import java.util.HashSet;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -25,6 +27,7 @@ public class ContentService implements ContentUseCase {
         String thumbnailUrl = "";
         if (thumbnail != null && !thumbnail.isEmpty()) {
             thumbnailUrl = thumbnailStorage.upload(thumbnail);
+            deleteThumbnailOnRollback(thumbnailUrl);
         }
 
         Content content =
@@ -35,17 +38,22 @@ public class ContentService implements ContentUseCase {
                         thumbnailUrl,
                         new HashSet<>(request.tags()));
 
-        Content saved;
-
-        try {
-            saved = contentRepository.save(content);
-        } catch (RuntimeException e) {
-            if (!thumbnailUrl.isEmpty()) {
-                thumbnailStorage.delete(thumbnailUrl);
-            }
-            throw e;
-        }
+        Content saved = contentRepository.save(content);
 
         return ContentDto.from(saved);
+    }
+
+    private void deleteThumbnailOnRollback(String thumbnail) {
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+
+                        if (status == STATUS_ROLLED_BACK) {
+
+                            thumbnailStorage.delete(thumbnail);
+                        }
+                    }
+                });
     }
 }

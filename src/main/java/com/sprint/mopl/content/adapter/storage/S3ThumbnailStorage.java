@@ -9,11 +9,14 @@ import io.awspring.cloud.s3.S3Exception;
 import io.awspring.cloud.s3.S3Resource;
 import io.awspring.cloud.s3.S3Template;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class S3ThumbnailStorage implements ThumbnailStorage {
@@ -31,12 +34,12 @@ public class S3ThumbnailStorage implements ThumbnailStorage {
 
         String key = "contents/" + UUID.randomUUID();
 
-        try {
+        try (InputStream input = file.getInputStream()) {
             S3Resource resource =
                     s3Template.upload(
                             s3Properties.bucket(),
                             key,
-                            file.getInputStream(),
+                            input,
                             ObjectMetadata.builder().contentType(file.getContentType()).build());
 
             return resource.getURL().toString();
@@ -47,6 +50,11 @@ public class S3ThumbnailStorage implements ThumbnailStorage {
 
     @Override
     public void delete(String url) {
-        // TODO: 생성 실패 시 정리와 썸네일 교체에 필요 — 아직 구현 전이라 호출해도 파일이 지워지지 않음
+        String key = "contents/" + url.substring(url.lastIndexOf('/') + 1);
+        try {
+            s3Template.deleteObject(s3Properties.bucket(), key);
+        } catch (RuntimeException e) {
+            log.warn("썸네일 삭제 실패: key = {}", key, e);
+        }
     }
 }

@@ -1,12 +1,14 @@
 package com.sprint.mopl.content.adapter.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -18,6 +20,7 @@ import io.awspring.cloud.s3.ObjectMetadata;
 import io.awspring.cloud.s3.S3Exception;
 import io.awspring.cloud.s3.S3Resource;
 import io.awspring.cloud.s3.S3Template;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -31,6 +34,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
+import software.amazon.awssdk.core.exception.SdkClientException;
 
 @ExtendWith(MockitoExtension.class)
 class S3ThumbnailStorageTest {
@@ -181,6 +185,67 @@ class S3ThumbnailStorageTest {
         }
     }
 
+    // S3Template은 넘겨받은 입력 스트림을 닫지 않으므로 여는 쪽(어댑터)이 닫아야 한다
+    @Nested
+    @DisplayName("입력 스트림 정리")
+    class StreamCleanup {
+
+        @Test
+        @DisplayName("업로드에 성공하면 파일 입력 스트림을 닫는다")
+        void closesStreamAfterSuccess() throws Exception {
+            givenUploadSucceeds();
+            TrackingInputStream stream = new TrackingInputStream();
+
+            storage.upload(fileBackedBy(stream));
+
+            assertThat(stream.closed).isTrue();
+        }
+
+        @Test
+        @DisplayName("업로드가 실패해도 파일 입력 스트림을 닫는다")
+        void closesStreamWhenUploadFails() throws Exception {
+            given(s3Template.upload(any(), any(), any(), any()))
+                    .willThrow(new S3Exception("Failed to upload object", new RuntimeException()));
+            TrackingInputStream stream = new TrackingInputStream();
+            MultipartFile file = fileBackedBy(stream);
+
+            assertThatThrownBy(() -> storage.upload(file)).isInstanceOf(MoplException.class);
+
+            assertThat(stream.closed).isTrue();
+        }
+
+        private MultipartFile fileBackedBy(InputStream stream) throws IOException {
+            MultipartFile file = mock(MultipartFile.class);
+            given(file.getContentType()).willReturn("image/png");
+            given(file.getInputStream()).willReturn(stream);
+            return file;
+        }
+    }
+
+    @Nested
+    @DisplayName("삭제")
+    class Delete {
+
+        @Test
+        @DisplayName("URL 마지막 조각으로 contents/ 키를 만들어 설정된 버킷에서 지운다")
+        void deletesObjectByKeyFromUrl() {
+            storage.delete(OBJECT_URL);
+
+            then(s3Template).should().deleteObject(BUCKET, "contents/uploaded");
+        }
+
+        // S3Template.deleteObject는 upload와 달리 예외를 감싸지 않고 AWS SDK 예외를 그대로 던진다
+        @Test
+        @DisplayName("S3 삭제가 실패해도 예외를 밖으로 던지지 않는다 — 정리 실패가 원래 오류를 가리면 안 됨")
+        void swallowsDeleteFailure() {
+            willThrow(SdkClientException.create("Unable to execute HTTP request"))
+                    .given(s3Template)
+                    .deleteObject(BUCKET, "contents/uploaded");
+
+            assertThatCode(() -> storage.delete(OBJECT_URL)).doesNotThrowAnyException();
+        }
+    }
+
     private void givenUploadSucceeds() throws IOException {
         given(s3Template.upload(any(), any(), any(), any())).willReturn(s3Resource);
         given(s3Resource.getURL()).willReturn(URI.create(OBJECT_URL).toURL());
@@ -200,5 +265,21 @@ class S3ThumbnailStorageTest {
 
     private static MultipartFile pngFile() {
         return new MockMultipartFile("thumbnail", "poster.png", "image/png", new byte[] {1, 2, 3});
+    }
+
+    // close()가 불렸는지 기억하는 스트림
+    private static class TrackingInputStream extends ByteArrayInputStream {
+
+        private boolean closed;
+
+        TrackingInputStream() {
+            super(new byte[] {1, 2, 3});
+        }
+
+        @Override
+        public void close() throws IOException {
+            closed = true;
+            super.close();
+        }
     }
 }

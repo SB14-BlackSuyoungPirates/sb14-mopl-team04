@@ -27,7 +27,7 @@ public class ConversationDtoAssembler {
 
         DirectMessageDto lastestMessage =
                 directMessageJpaRepository
-                        .findWithUsersById(lastMessageId)
+                        .findWithUsersByIdAndConversationId(lastMessageId, conversation.getId())
                         .map(this::toDirectMessageDto)
                         .orElse(null);
 

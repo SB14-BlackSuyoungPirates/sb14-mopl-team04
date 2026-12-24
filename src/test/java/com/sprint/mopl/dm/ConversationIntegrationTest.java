@@ -11,6 +11,8 @@ import com.sprint.mopl.dm.adapter.persistence.ConversationJpaRepository;
 import com.sprint.mopl.dm.adapter.web.dto.request.ConversationCreateRequest;
 import com.sprint.mopl.dm.adapter.web.dto.response.ConversationDto;
 import com.sprint.mopl.dm.application.provided.command.ConversationCommandUseCase;
+import com.sprint.mopl.dm.domain.Conversation;
+import com.sprint.mopl.dm.domain.DirectMessage;
 import com.sprint.mopl.global.security.LoginUser;
 import com.sprint.mopl.global.type.Role;
 import com.sprint.mopl.support.DatabaseCleaner;
@@ -57,6 +59,25 @@ class ConversationIntegrationTest {
             entityManager.persist(user);
             entityManager.flush();
             return user;
+        });
+    }
+
+    private DirectMessage saveDirectMessage(
+            UUID conversationId, User sender, User receiver, String content, boolean read) {
+        return transactionTemplate.execute(status -> {
+            Conversation conversation = entityManager.find(Conversation.class, conversationId);
+            DirectMessage message = BeanUtils.instantiateClass(DirectMessage.class);
+            ReflectionTestUtils.setField(message, "conversation", conversation);
+            ReflectionTestUtils.setField(message, "sender", sender);
+            ReflectionTestUtils.setField(message, "receiver", receiver);
+            ReflectionTestUtils.setField(message, "content", content);
+            ReflectionTestUtils.setField(message, "read", read);
+            entityManager.persist(message);
+            entityManager.flush();
+            // 대화방의 lastMessageId를 방금 저장한 메시지로 연결
+            ReflectionTestUtils.setField(conversation, "lastMessageId", message.getId());
+            entityManager.flush();
+            return message;
         });
     }
 
@@ -227,5 +248,61 @@ class ConversationIntegrationTest {
             assertThat(dtoA.id()).isEqualTo(dtoB.id());
             assertThat(conversationJpaRepository.count()).isEqualTo(1);
         }
+    }
+
+    @Test
+    @DisplayName("필수 파라미터(withUserId, userId)가 누락되면 400을 반환한다")
+    void missingRequiredParams_returnsBadRequest() throws Exception {
+        User userA = saveUser("valid@mopl.test", "유효성유저");
+
+        // POST /api/conversations 에 withUserId 없이 빈 JSON({}) 전송 → @Valid @NotNull 위반으로 400
+        mockMvc.perform(
+                        post("/api/conversations")
+                                .with(user(loginUser(userA)))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                .andExpect(status().isBadRequest());
+
+        // GET /api/conversations/with 에 필수 쿼리 파라미터 userId 없이 요청 → 400
+        mockMvc.perform(get("/api/conversations/with").with(user(loginUser(userA))))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("메시지가 있는 방은 lastestMessage와 hasUnread를 반환하고, 다른 방 메시지는 차단한다")
+    void getById_returnsLastestMessageAndBlocksCrossConversationMessage() throws Exception {
+        User userA = saveUser("msg-a@mopl.test", "유저A");
+        User userB = saveUser("msg-b@mopl.test", "유저B");
+        User userC = saveUser("msg-c@mopl.test", "유저C");
+
+        ConversationDto roomAB =
+                conversationCommandUseCase.create(
+                        userA.getId(), new ConversationCreateRequest(userB.getId()));
+        ConversationDto roomBC =
+                conversationCommandUseCase.create(
+                        userB.getId(), new ConversationCreateRequest(userC.getId()));
+
+        // A가 B에게 안 읽은(read=false) 메시지 1건 전송
+        DirectMessage msgInAB = saveDirectMessage(roomAB.id(), userA, userB, "안녕 영희!", false);
+
+        // B 입장에서 roomAB 조회 → lastestMessage.id, content, hasUnread=true 정확히 반환!
+        mockMvc.perform(get("/api/conversations/{id}", roomAB.id()).with(user(loginUser(userB))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastestMessage.id").value(msgInAB.getId().toString()))
+                .andExpect(jsonPath("$.lastestMessage.content").value("안녕 영희!"))
+                .andExpect(jsonPath("$.hasUnread").value(true));
+
+        // B방(roomBC)의 메시지를 강제로 A방(roomAB)의 lastMessageId로 잘못 연결해 봄
+        DirectMessage msgInBC = saveDirectMessage(roomBC.id(), userB, userC, "비밀 메시지", false);
+        transactionTemplate.executeWithoutResult(status -> {
+            Conversation ab = entityManager.find(Conversation.class, roomAB.id());
+            ReflectionTestUtils.setField(ab, "lastMessageId", msgInBC.getId());
+            entityManager.flush();
+        });
+
+        // roomAB 조회 시 conversationId 불일치로 B방 비밀 메시지는 절대 내려오지 않아야 함!
+        mockMvc.perform(get("/api/conversations/{id}", roomAB.id()).with(user(loginUser(userA))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastestMessage").doesNotExist());
     }
 }

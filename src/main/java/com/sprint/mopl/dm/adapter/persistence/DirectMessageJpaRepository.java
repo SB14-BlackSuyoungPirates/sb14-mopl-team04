@@ -15,8 +15,10 @@ public interface DirectMessageJpaRepository extends JpaRepository<DirectMessage,
                 join fetch dm.sender
                 join fetch dm.receiver
                 where dm.id = :id
+                    and dm.conversation.id = :conversationId
             """)
-    Optional<DirectMessage> findWithUsersById(@Param("id") UUID id);
+    Optional<DirectMessage> findWithUsersByIdAndConversationId(
+            @Param("id") UUID id, @Param("conversationId") UUID conversationId);
 
     boolean existsByConversationIdAndReceiverIdAndReadFalse(UUID conversationId, UUID receiverId);
 }

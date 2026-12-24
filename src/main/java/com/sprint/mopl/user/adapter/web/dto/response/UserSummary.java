@@ -10,6 +10,6 @@ public record UserSummary(
         ) {
 
     public static UserSummary from(User user) {
-        throw new UnsupportedOperationException();
+        return new UserSummary(user.getId(), user.getName(), user.getProfileImageUrl());
     }
 }

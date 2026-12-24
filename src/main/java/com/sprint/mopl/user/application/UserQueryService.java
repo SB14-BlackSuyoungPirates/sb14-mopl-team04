@@ -7,8 +7,12 @@ import com.sprint.mopl.user.application.required.PasswordHasher;
 import com.sprint.mopl.user.domain.User;
 import com.sprint.mopl.user.domain.exception.UserErrorType;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -43,10 +47,21 @@ public class UserQueryService implements UserQueryUseCase {
     }
 
     public Map<UUID, User> getUsersByIds(Collection<UUID> userIds) {
-        throw new UnsupportedOperationException();
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+
+        Set<UUID> uniqueIds = new HashSet<>(userIds);
+        List<User> users = userJpaRepository.findAllById(uniqueIds);
+
+        Map<UUID, User> result = new HashMap<>();
+        for (User user : users) {
+            result.put(user.getId(), user);
+        }
+        return Map.copyOf(result);
     }
 
     public boolean existsById(UUID userId) {
-        throw new UnsupportedOperationException();
+        return userJpaRepository.existsById(userId);
     }
 }

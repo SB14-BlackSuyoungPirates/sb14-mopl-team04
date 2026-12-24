@@ -59,4 +59,45 @@ public class Content extends BaseSoftDeleteEntity {
     @CollectionTable(name = "tags", joinColumns = @JoinColumn(name = "content_id"))
     @Column(name = "name", nullable = false, length = 50)
     private Set<String> tags = new HashSet<>();
+
+    private Content(
+            ContentType type,
+            String title,
+            String description,
+            String thumbnailUrl,
+            Set<String> tags,
+            String externalSource,
+            String externalId) {
+        this.type = type;
+        this.title = title;
+        this.description = description;
+        this.thumbnailUrl = thumbnailUrl;
+        if (tags != null) {
+            this.tags.addAll(tags);
+        }
+        this.externalSource = externalSource;
+        this.externalId = externalId;
+    }
+
+    public static Content create(
+            ContentType type,
+            String title,
+            String description,
+            String thumbnailUrl,
+            Set<String> tags,
+            String externalSource,
+            String externalId) {
+        return new Content(
+                type, title, description, thumbnailUrl, tags, externalSource, externalId);
+    }
+
+    public static Content createManual(
+            ContentType type,
+            String title,
+            String description,
+            String thumbnailUrl,
+            Set<String> tags) {
+        return new Content(
+                type, title, description, thumbnailUrl, tags, ContentSource.MANUAL.name(), null);
+    }
 }

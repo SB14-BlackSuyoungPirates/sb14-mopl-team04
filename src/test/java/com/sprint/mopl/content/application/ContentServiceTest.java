@@ -1,0 +1,242 @@
+package com.sprint.mopl.content.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.Mockito.never;
+import static org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED;
+import static org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK;
+
+import com.sprint.mopl.content.adapter.persistence.ContentRepository;
+import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
+import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
+import com.sprint.mopl.content.application.required.ThumbnailStorage;
+import com.sprint.mopl.content.domain.Content;
+import com.sprint.mopl.content.domain.ContentSource;
+import com.sprint.mopl.global.type.ContentType;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
+
+@ExtendWith(MockitoExtension.class)
+class ContentServiceTest {
+
+    private static final String UPLOADED_URL =
+            "https://test-bucket.s3.ap-northeast-2.amazonaws.com/contents/uploaded";
+
+    @Mock private ContentRepository contentRepository;
+    @Mock private ThumbnailStorage thumbnailStorage;
+
+    @InjectMocks private ContentService contentService;
+
+    // 단위 테스트에는 실제 트랜잭션이 없어서, 서비스가 롤백 콜백을 등록할 수 있도록 직접 열어 줌
+    @BeforeEach
+    void openTransactionSynchronization() {
+        TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @AfterEach
+    void closeTransactionSynchronization() {
+        TransactionSynchronizationManager.clearSynchronization();
+    }
+
+    @Nested
+    @DisplayName("콘텐츠 생성 — 썸네일 처리")
+    class Thumbnail {
+
+        @Test
+        @DisplayName("썸네일 파트가 없으면(null) 업로드하지 않고 빈 URL로 저장한다")
+        void savesEmptyUrlWhenThumbnailIsNull() {
+            givenSaveReturnsSameContent();
+
+            ContentDto result = contentService.create(request(List.of("SF")), null);
+
+            then(thumbnailStorage).should(never()).upload(any());
+            assertThat(savedContent().getThumbnailUrl()).isEmpty();
+            assertThat(result.thumbnailUrl()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("썸네일 파트는 있지만 파일이 비어 있으면(0바이트) 업로드하지 않는다")
+        void doesNotUploadEmptyFile() {
+            givenSaveReturnsSameContent();
+            MultipartFile emptyFile =
+                    new MockMultipartFile("thumbnail", "", "application/octet-stream", new byte[0]);
+
+            ContentDto result = contentService.create(request(List.of("SF")), emptyFile);
+
+            then(thumbnailStorage).should(never()).upload(any());
+            assertThat(result.thumbnailUrl()).isEmpty();
+        }
+
+        @Test
+        @DisplayName("썸네일이 있으면 저장소에 올리고, 돌려받은 URL을 콘텐츠에 저장해 응답한다")
+        void uploadsThumbnailAndStoresReturnedUrl() {
+            givenSaveReturnsSameContent();
+            MultipartFile thumbnail = pngFile();
+            given(thumbnailStorage.upload(thumbnail)).willReturn(UPLOADED_URL);
+
+            ContentDto result = contentService.create(request(List.of("SF")), thumbnail);
+
+            assertThat(savedContent().getThumbnailUrl()).isEqualTo(UPLOADED_URL);
+            assertThat(result.thumbnailUrl()).isEqualTo(UPLOADED_URL);
+        }
+    }
+
+    @Nested
+    @DisplayName("콘텐츠 생성 — 저장 내용과 응답")
+    class SaveAndResponse {
+
+        @Test
+        @DisplayName("요청의 타입·제목·설명을 그대로 저장하고 응답한다")
+        void savesAndReturnsRequestedFields() {
+            givenSaveReturnsSameContent();
+
+            ContentDto result = contentService.create(request(List.of("SF", "스릴러")), null);
+
+            Content saved = savedContent();
+            assertThat(saved.getType()).isEqualTo(ContentType.movie);
+            assertThat(saved.getTitle()).isEqualTo("인셉션");
+            assertThat(saved.getDescription()).isEqualTo("꿈속의 꿈");
+            assertThat(result.type()).isEqualTo(ContentType.movie);
+            assertThat(result.title()).isEqualTo("인셉션");
+            assertThat(result.description()).isEqualTo("꿈속의 꿈");
+            assertThat(result.tags()).containsExactlyInAnyOrder("SF", "스릴러");
+        }
+
+        @Test
+        @DisplayName("어드민 직접 등록이므로 출처는 MANUAL, 외부 ID는 없이 저장한다")
+        void savesAsManualSource() {
+            givenSaveReturnsSameContent();
+
+            contentService.create(request(List.of("SF")), null);
+
+            Content saved = savedContent();
+            assertThat(saved.getExternalSource()).isEqualTo(ContentSource.MANUAL.name());
+            assertThat(saved.getExternalId()).isNull();
+        }
+
+        @Test
+        @DisplayName("중복된 태그는 한 번만 저장한다 — tags 테이블 PK(content_id, name) 충돌 방지")
+        void removesDuplicateTags() {
+            givenSaveReturnsSameContent();
+
+            ContentDto result = contentService.create(request(List.of("SF", "SF", "스릴러")), null);
+
+            assertThat(savedContent().getTags()).containsExactlyInAnyOrder("SF", "스릴러");
+            assertThat(result.tags()).containsExactlyInAnyOrder("SF", "스릴러");
+        }
+
+        @Test
+        @DisplayName("새 콘텐츠의 평점·리뷰 수·시청자 수는 0으로 응답한다")
+        void returnsZeroStatistics() {
+            givenSaveReturnsSameContent();
+
+            ContentDto result = contentService.create(request(List.of("SF")), null);
+
+            assertThat(result.averageRating()).isZero();
+            assertThat(result.reviewCount()).isZero();
+            assertThat(result.watcherCount()).isZero();
+        }
+    }
+
+    // save()는 커밋 때 실제로 실행되므로 try-catch가 아니라 트랜잭션 결과(롤백 여부)로 정리 여부를 판단한다
+    @Nested
+    @DisplayName("콘텐츠 생성 — 트랜잭션 결과에 따른 썸네일 정리")
+    class ThumbnailCleanup {
+
+        @Test
+        @DisplayName("썸네일을 올리지 않았으면 지울 파일이 없으므로 롤백되어도 삭제하지 않는다")
+        void doesNotDeleteWhenNothingWasUploaded() {
+            givenSaveReturnsSameContent();
+
+            contentService.create(request(List.of("SF")), null);
+            completeTransaction(STATUS_ROLLED_BACK);
+
+            then(thumbnailStorage).should(never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("커밋에 성공하면 올린 썸네일을 지우지 않는다")
+        void keepsThumbnailWhenCommitted() {
+            givenSaveReturnsSameContent();
+            MultipartFile thumbnail = pngFile();
+            given(thumbnailStorage.upload(thumbnail)).willReturn(UPLOADED_URL);
+
+            contentService.create(request(List.of("SF")), thumbnail);
+            completeTransaction(STATUS_COMMITTED);
+
+            then(thumbnailStorage).should(never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("save()는 성공했지만 커밋 단계에서 롤백되면, 올린 썸네일을 한 번 지운다")
+        void deletesThumbnailWhenRolledBackAtCommit() {
+            givenSaveReturnsSameContent();
+            MultipartFile thumbnail = pngFile();
+            given(thumbnailStorage.upload(thumbnail)).willReturn(UPLOADED_URL);
+
+            contentService.create(request(List.of("SF")), thumbnail);
+            completeTransaction(STATUS_ROLLED_BACK);
+
+            then(thumbnailStorage).should().delete(UPLOADED_URL);
+        }
+
+        @Test
+        @DisplayName("save()에서 바로 실패해도 원래 예외를 그대로 던지고, 롤백되면 올린 썸네일을 한 번 지운다")
+        void deletesThumbnailWhenSaveFails() {
+            MultipartFile thumbnail = pngFile();
+            given(thumbnailStorage.upload(thumbnail)).willReturn(UPLOADED_URL);
+            given(contentRepository.save(any(Content.class)))
+                    .willThrow(new DataIntegrityViolationException("저장 실패"));
+
+            assertThatThrownBy(() -> contentService.create(request(List.of("SF")), thumbnail))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            completeTransaction(STATUS_ROLLED_BACK);
+
+            then(thumbnailStorage).should().delete(UPLOADED_URL);
+        }
+    }
+
+    // 트랜잭션이 끝났을 때 Spring이 하는 일을 흉내 — 등록된 콜백에 결과를 알려 줌
+    private static void completeTransaction(int status) {
+        for (TransactionSynchronization synchronization :
+                TransactionSynchronizationManager.getSynchronizations()) {
+            synchronization.afterCompletion(status);
+        }
+    }
+
+    private void givenSaveReturnsSameContent() {
+        given(contentRepository.save(any(Content.class)))
+                .willAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    private Content savedContent() {
+        ArgumentCaptor<Content> captor = ArgumentCaptor.forClass(Content.class);
+        then(contentRepository).should().save(captor.capture());
+        return captor.getValue();
+    }
+
+    private static ContentCreateRequest request(List<String> tags) {
+        return new ContentCreateRequest(ContentType.movie, "인셉션", "꿈속의 꿈", tags);
+    }
+
+    private static MultipartFile pngFile() {
+        return new MockMultipartFile("thumbnail", "poster.png", "image/png", new byte[] {1, 2, 3});
+    }
+}

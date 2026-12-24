@@ -46,6 +46,7 @@ bash .teamai/setup.sh --server https://teamai04.duckdns.org --web https://teamai
   - 새 세션은 기본적으로 기록이 켜진 채로 시작
 - 개인 기본 OFF (선택 세션만 켜기): `.teamai/local.json`에 `"defaultOff": true` 추가 → 새 세션(Claude Code · Codex · Antigravity/Orca)이 모두 기록 OFF로 시작하고, 기록하고 싶은 세션에서만 `/teamai-summary-on` (`on` / `on all`)으로 그 세션만 켤 수 있음 (이 옵션을 안 넣은 팀원은 기존처럼 기본 ON 유지)
 - 개인 요약 필터 (`summaryExclude` · `summaryFocus`): `.teamai/local.json`에 `"summaryExclude": ["제외키워드", ...]`를 넣으면 해당 키워드가 포함된 대화·도구 줄이 요약 입력과 출력에서 자동 제외되고, `"summaryFocus": "코드 구현과 설계 결정 중심으로만 요약"`을 넣으면 요약 프롬프트 초점 규칙에 함께 반영됨 (설정하지 않은 팀원은 기존과 동일)
+- 커밋 제목 자동 반영 (`summaryHeadlineFromCommit`): `.teamai/local.json`에 `"summaryHeadlineFromCommit": true`를 넣으면 AI 세션 중 새 커밋이 생겼을 때 요약 본문(학습·결정 등)은 그대로 유지하면서 한 줄 제목(`headline`)만 최근 커밋 메시지로 자동 채움 (설정하지 않은 팀원은 기존과 동일)
 - 모든 세션 요약 끄기: `.teamai/local.json`에 `"summary": false` 추가
 - 이벤트 타임라인(프롬프트 제출·도구 실행·응답 완료와 시각)은 본인만 봄, 다른 팀원에게는 요약·바뀐 파일·테스트 결과만 보임
 - 다른 팀원의 세션은 날짜만 보임 (시작·끝 시각, 프롬프트·도구 횟수, 어떤 AI를 썼는지는 안 보임, 내 화면에서는 모두 보임)

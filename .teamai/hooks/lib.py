@@ -1051,9 +1051,10 @@ def _clean_old_segments(state_dir, now):
         pass
 
 
-def update_segments(project_root, session_id, transcript_path, branch, now=None, agent=None):
+def update_segments(project_root, session_id, transcript_path, branch, now=None, agent=None, default_off=False):
     """지금 브랜치를 기록한다. (떠난 브랜치 이름 또는 None, 처음 시작한 브랜치)를 돌려준다.
-    다음 세션이 남은 구간을 요약할 수 있게 세션 ID·대화 기록 경로·AI·마지막 이벤트 시각도 함께 적는다."""
+    다음 세션이 남은 구간을 요약할 수 있게 세션 ID·대화 기록 경로·AI·마지막 이벤트 시각도 함께 적는다.
+    default_off=True(local.json "defaultOff": true)이면 새 세션을 끈 상태(off)로 시작한다."""
     now = time.time() if now is None else now
     path = segments_path(project_root, session_id)
     size = _file_size(transcript_path)
@@ -1067,6 +1068,8 @@ def update_segments(project_root, session_id, transcript_path, branch, now=None,
         if st is None:
             _clean_old_segments(os.path.dirname(path), now)
             st = {"home": branch, "branch": branch, "start": 0, "segs": {branch: _new_segment()}}
+            if default_off:
+                st["off"] = {"at": 0}
         if st["branch"] != branch:
             old = st["branch"]
             seg = st["segs"].setdefault(old, _new_segment())
@@ -1169,7 +1172,7 @@ def cmd_summary_session(action):
     """명령 스크립트가 보여 줄 안내. 실제 전환은 훅이 한다(AI 대화 안에서 실행해야 적용)."""
     messages = {
         "off": "team-ai: 이 세션 기록을 껐어요(요약·프롬프트·도구·응답·바뀐 파일 모두 안 보내요, 그동안 고친 파일은 겹침 경고에서도 빠져요, "
-               "새 세션은 다시 켜진 채 시작). "
+               "새 세션은 기본적으로 켜진 채 시작, defaultOff 설정 시 꺼진 채 시작). "
                "다시 켜기: /teamai-summary-on(켠 시점부터) · /teamai-summary-on all(끈 동안 대화까지)",
         "on": "team-ai: 이 세션 요약을 다시 켰어요. 켠 시점부터 요약하고, 끈 동안의 대화는 요약에서 빠져요.",
         "on-all": "team-ai: 이 세션 요약을 다시 켰어요. 끈 동안의 대화까지 다시 읽어 다음 요약에 넣어요.",
@@ -1286,7 +1289,8 @@ def segment_excerpt(project_root, session_id, transcript_path, key):
         home = st.get("home", "")
     if not ranges:
         return 0, "", last, home
-    return max(b for _, b in ranges), read_transcript(transcript_path, ranges), last, home
+    excluded = summary_exclude_keywords(project_root)
+    return max(b for _, b in ranges), read_transcript(transcript_path, ranges, exclude=excluded), last, home
 
 
 def mark_segment_done(project_root, session_id, key, up_to, body):
@@ -1357,9 +1361,12 @@ def cmd_summarize_segments(agent, ai_bin, transcript_path, project_root, server_
             up_to, excerpt, last, home = segment_excerpt(project_root, session_id, transcript_path, key)
             seg_id = segment_session_id(session_id, key, home)
             if not excerpt:
+                if up_to > 0 and summary_exclude_keywords(project_root):
+                    mark_segment_done(project_root, session_id, key, up_to, last)
                 continue
             previous = previous_summary_text(fetch_previous_summary(server_url, seg_id)) or previous_summary_text(last)
-            body = run(ai_bin, summary_prompt(excerpt, previous or None), project_root)
+            focus = summary_focus_rule(project_root)
+            body = run(ai_bin, summary_prompt(excerpt, previous or None, focus=focus), project_root)
             if not body:
                 continue
             code, _ = post_outbox(server_url, "/v1/sessions/" + urllib.parse.quote(seg_id, safe="") + "/summary",
@@ -1382,6 +1389,7 @@ def cmd_parse(event_arg, project_root, local_cfg_path):
 
     share_prompts = cfg.get("sharePrompts") is True
     summary_enabled = cfg.get("summary", True) is not False
+    default_off = cfg.get("defaultOff") is True
     server_url = single_line(os.environ.get("TEAMAI_URL") or cfg.get("serverUrl") or "http://localhost:8080").rstrip("/")
     agent = single_line(os.environ.get("TEAMAI_AGENT") or cfg.get("agent") or "claude-code")
 
@@ -1454,19 +1462,28 @@ def cmd_parse(event_arg, project_root, local_cfg_path):
     branch = "" if explicit_card else current_branch(project_root)
     switched, home = None, branch
     seg_agent = ANTIGRAVITY_AGENT if agy else (CODEX_AGENT if codex else agent)
+    switch_action = None
     if transcript_path and os.path.isfile(transcript_path):
-        switched, home = update_segments(project_root, session_id, transcript_path, branch, agent=seg_agent)
+        switched, home = update_segments(
+            project_root, session_id, transcript_path, branch, agent=seg_agent, default_off=default_off
+        )
         if event_name == "PostToolUse":
-            action = summary_switch_from_command(tool_command(data.get("tool_input")))
-            if action:
-                apply_summary_switch(project_root, session_id, transcript_path, action)
-        # 기록을 끈 세션(/teamai-summary-off)은 프롬프트·도구·응답·바뀐 파일 어떤 이벤트도 서버로 보내지 않는다.
+            switch_action = summary_switch_from_command(tool_command(data.get("tool_input")))
+            if switch_action:
+                apply_summary_switch(project_root, session_id, transcript_path, switch_action)
+        # 기록을 끈 세션(/teamai-summary-off 또는 defaultOff)은 프롬프트·도구·응답·바뀐 파일 어떤 이벤트도 서버로 보내지 않는다.
         # 켜는 명령(/teamai-summary-on)을 실행한 도구 호출부터 다시 보낸다.
         if summary_off(project_root, session_id):
             return 2
+    else:
+        # transcript_path가 아직 없는 SessionStart나 ArchCheck에서도 꺼진 세션·defaultOff 미승인 세션은 보내지 않는다.
+        if summary_off(project_root, session_id):
+            return 2
+        if default_off and _read_segments(segments_path(project_root, session_id)) is None:
+            return 2
     seg_id = segment_session_id(session_id, branch, home)
-    if switched is not None:
-        # 새 브랜치 구간의 바뀐 파일 기준점(이미 있으면 그 브랜치에서 하던 기준점을 그대로 쓴다).
+    if switched is not None or switch_action in ("on", "on-all"):
+        # 새 브랜치 구간 또는 defaultOff에서 막 켠 세션의 바뀐 파일 기준점(이미 있으면 기존 기준점을 그대로 쓴다).
         save_git_baseline(project_root, seg_id)
     if agy:
         agent = ANTIGRAVITY_AGENT
@@ -1551,8 +1568,8 @@ def cmd_parse(event_arg, project_root, local_cfg_path):
                     payload["testCommand"] = masked_cmd
                     payload["testResult"] = detect_test_result(event_name, data.get("tool_response"))
 
-    # 브랜치로 카드 찾기: 세션 시작·답변 끝·브랜치를 옮긴 첫 이벤트에 보낸다(서버는 카드가 없을 때만 찾는다).
-    if branch and (event_name in ("SessionStart", "Stop") or switched is not None):
+    # 브랜치로 카드 찾기: 세션 시작·답변 끝·브랜치를 옮긴 첫 이벤트·defaultOff에서 막 켠 이벤트에 보낸다(서버는 카드가 없을 때만 찾는다).
+    if branch and (event_name in ("SessionStart", "Stop") or switched is not None or switch_action in ("on", "on-all")):
         payload["branch"] = branch
     if event_name in ("SessionStart", "Stop"):
         rule_files = changed_rule_files(project_root)
@@ -1822,8 +1839,9 @@ def extract_content(content, role):
     return text_parts, used_tool
 
 
-def read_transcript(path, ranges=None):
-    """대화 기록에서 팀원·에이전트 줄을 뽑는다. ranges([[시작, 끝] 바이트])가 있으면 그 구간만 읽는다."""
+def read_transcript(path, ranges=None, exclude=None):
+    """대화 기록에서 팀원·에이전트 줄을 뽑는다. ranges([[시작, 끝] 바이트])가 있으면 그 구간만 읽는다.
+    exclude(소문자 키워드 목록)가 있으면 해당 키워드가 들어간 항목은 요약 입력에서 제외한다."""
     entries = []
     try:
         if ranges is None:
@@ -1920,6 +1938,10 @@ def read_transcript(path, ranges=None):
             entries.append(f"{label}: " + " ".join(parts)[:600])
     if not has_real_prompt and not has_tool_use:
         return ""
+    if exclude:
+        entries = [e for e in entries if not _matches_excluded(e, exclude)]
+        if not entries:
+            return ""
     joined = "\n".join(entries)
     if len(joined) > 12000:
         joined = joined[-12000:]
@@ -1930,6 +1952,74 @@ SUMMARY_STATUSES = ("done", "in_progress", "blocked")
 SUMMARY_LISTS = (("done", 3), ("decisions", 2), ("headsUp", 2), ("remaining", 3))
 SUMMARY_HEADLINE_MAX = 60
 SUMMARY_ITEM_MAX = 80
+SUMMARY_EXCLUDE_MAX_ITEMS = 50
+SUMMARY_EXCLUDE_MAX_LEN = 100
+SUMMARY_FOCUS_MAX_LEN = 400
+
+
+def summary_exclude_keywords(project_root):
+    """개인 .teamai/local.json의 summaryExclude(문자열 배열). 요약 입력·출력에서 제외할 키워드 목록(소문자)."""
+    if not project_root:
+        return []
+    raw = _local_cfg(project_root).get("summaryExclude")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        cleaned = single_line(item)[:SUMMARY_EXCLUDE_MAX_LEN]
+        if not cleaned:
+            continue
+        folded = cleaned.casefold()
+        if folded not in seen:
+            seen.add(folded)
+            out.append(folded)
+            if len(out) >= SUMMARY_EXCLUDE_MAX_ITEMS:
+                break
+    return out
+
+
+def summary_focus_rule(project_root):
+    """개인 .teamai/local.json의 summaryFocus(문자열). 요약 프롬프트 규칙에 덧붙일 개인 초점 기준."""
+    if not project_root:
+        return ""
+    raw = _local_cfg(project_root).get("summaryFocus")
+    if not isinstance(raw, str):
+        return ""
+    return single_line(raw)[:SUMMARY_FOCUS_MAX_LEN]
+
+
+def _matches_excluded(text, excluded):
+    if not excluded or not isinstance(text, str) or not text:
+        return False
+    folded = text.casefold()
+    return any(kw in folded for kw in excluded)
+
+
+def _filter_structured(structured, excluded):
+    if not isinstance(structured, dict) or not excluded:
+        return structured
+    out = {}
+    if "status" in structured:
+        out["status"] = structured["status"]
+    for name, _ in SUMMARY_LISTS:
+        items = structured.get(name)
+        if isinstance(items, list):
+            kept = [item for item in items if not _matches_excluded(item, excluded)]
+            if kept:
+                out[name] = kept
+    headline = structured.get("headline")
+    if isinstance(headline, str) and not _matches_excluded(headline, excluded):
+        out["headline"] = headline
+    elif "done" in out:
+        promoted = clip_line(out["done"][0], SUMMARY_HEADLINE_MAX)
+        if promoted:
+            out["headline"] = promoted
+    if "headline" not in out and not any(n in out for n, _ in SUMMARY_LISTS):
+        return None
+    return out
 
 SUMMARY_SCHEMA = {
     "type": "object",
@@ -1945,7 +2035,7 @@ SUMMARY_SCHEMA = {
 }
 
 
-def summary_prompt(excerpt, previous=None):
+def summary_prompt(excerpt, previous=None, focus=None):
     merge = ""
     if previous:
         merge = (
@@ -1954,6 +2044,7 @@ def summary_prompt(excerpt, previous=None):
             "- 칸 개수 제한 안에서 중요한 것 위주로 고르세요.\n\n"
             f"--- 이전 요약 ---\n{previous}\n\n"
         )
+    focus_line = f"- 개인 요약 초점(우선 적용): {focus}\n" if focus else ""
     return (
         "다음은 팀원과 코딩 에이전트의 작업 기록 발췌입니다. 아래 칸에 맞춘 JSON 객체 하나만 출력하세요(설명·코드블록 없이).\n"
         "칸:\n"
@@ -1967,7 +2058,8 @@ def summary_prompt(excerpt, previous=None):
         f"- 한국어로, 문장 대신 짧은 구절로 쓰세요(예: \"토큰 재발급 API 추가\"). 항목 하나는 {SUMMARY_ITEM_MAX}자 이내.\n"
         "- 쓸 내용이 없는 칸은 생략하세요. 확실하지 않으면 지어내지 말고 비우세요.\n"
         "- 파일 경로·테스트 결과·걸린 시간은 따로 기록하므로 적지 마세요.\n"
-        "- 비밀값·토큰·개인정보는 절대 적지 마세요.\n\n"
+        "- 비밀값·토큰·개인정보는 절대 적지 마세요.\n"
+        f"{focus_line}\n"
         f"{merge}--- 작업 기록 ---\n{excerpt}"
     )
 
@@ -2249,11 +2341,16 @@ def cmd_summary_frequency(project_root, value):
     return 0
 
 
-def summary_body(structured, text):
-    """요약 출력 → 서버로 보낼 본문. 정해진 칸이 있으면 칸, 없으면 자유 문장(4000자)."""
+def summary_body(structured, text, exclude=None):
+    """요약 출력 → 서버로 보낼 본문. 정해진 칸이 있으면 칸, 없으면 자유 문장(4000자).
+    exclude 키워드가 있으면 출력 칸·자유 문장에서도 한 번 더 제외한다."""
     if structured:
-        return {"structured": structured}
+        filtered = _filter_structured(structured, exclude)
+        return {"structured": filtered} if filtered else None
     summary = mask(text)
+    if exclude and summary:
+        kept_lines = [ln for ln in summary.splitlines() if not _matches_excluded(ln, exclude)]
+        summary = "\n".join(kept_lines).strip()
     if not summary:
         return None
     if len(summary) > 4000:
@@ -2303,13 +2400,14 @@ def summarize_with_claude(claude_bin, prompt, project_root):
         return None
     if proc.returncode != 0:
         return None
-    return summary_body(*parse_summary_output(proc.stdout))
+    return summary_body(*parse_summary_output(proc.stdout), exclude=summary_exclude_keywords(project_root))
 
 
 def cmd_summarize(claude_bin, transcript_path, project_root):
-    excerpt = read_transcript(transcript_path)
+    excerpt = read_transcript(transcript_path, exclude=summary_exclude_keywords(project_root))
     if excerpt:
-        print_summary_body(summarize_with_claude(claude_bin, summary_prompt(excerpt), project_root))
+        focus = summary_focus_rule(project_root)
+        print_summary_body(summarize_with_claude(claude_bin, summary_prompt(excerpt, focus=focus), project_root))
     return 0
 
 
@@ -2371,13 +2469,14 @@ def summarize_with_codex(codex_bin, prompt, project_root):
             return None
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return summary_body(*parse_summary_output(last))
+    return summary_body(*parse_summary_output(last), exclude=summary_exclude_keywords(project_root))
 
 
 def cmd_summarize_codex(codex_bin, transcript_path, project_root):
-    excerpt = read_transcript(transcript_path)
+    excerpt = read_transcript(transcript_path, exclude=summary_exclude_keywords(project_root))
     if excerpt:
-        print_summary_body(summarize_with_codex(codex_bin, summary_prompt(excerpt), project_root))
+        focus = summary_focus_rule(project_root)
+        print_summary_body(summarize_with_codex(codex_bin, summary_prompt(excerpt, focus=focus), project_root))
     return 0
 
 
@@ -2609,13 +2708,14 @@ def summarize_with_agy(agy_bin, prompt, project_root):
         shutil.rmtree(work, ignore_errors=True)
     if proc.returncode != 0:
         return None
-    return summary_body(*parse_summary_output(proc.stdout))
+    return summary_body(*parse_summary_output(proc.stdout), exclude=summary_exclude_keywords(project_root))
 
 
 def cmd_summarize_agy(agy_bin, transcript_path, project_root):
-    excerpt = read_transcript(transcript_path)
+    excerpt = read_transcript(transcript_path, exclude=summary_exclude_keywords(project_root))
     if excerpt:
-        print_summary_body(summarize_with_agy(agy_bin, summary_prompt(excerpt), project_root))
+        focus = summary_focus_rule(project_root)
+        print_summary_body(summarize_with_agy(agy_bin, summary_prompt(excerpt, focus=focus), project_root))
     return 0
 
 

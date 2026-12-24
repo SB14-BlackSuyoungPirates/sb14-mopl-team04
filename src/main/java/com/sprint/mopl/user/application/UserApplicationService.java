@@ -2,6 +2,8 @@ package com.sprint.mopl.user.application;
 
 import com.sprint.mopl.user.application.provided.UserUseCase;
 import com.sprint.mopl.user.domain.User;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -27,5 +29,15 @@ public class UserApplicationService implements UserUseCase {
     @Override
     public Optional<User> findByEmail(String email) {
         return userQueryService.findByEmail(email);
+    }
+
+    @Override
+    public Map<UUID, User> getUsersByIds(Collection<UUID> userIds) {
+        return userQueryService.getUsersByIds(userIds);
+    }
+
+    @Override
+    public boolean existsById(UUID userId) {
+        return userQueryService.existsById(userId);
     }
 }

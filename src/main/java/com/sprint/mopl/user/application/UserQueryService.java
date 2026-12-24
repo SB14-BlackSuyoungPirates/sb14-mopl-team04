@@ -6,6 +6,8 @@ import com.sprint.mopl.user.application.provided.query.UserQueryUseCase;
 import com.sprint.mopl.user.application.required.PasswordHasher;
 import com.sprint.mopl.user.domain.User;
 import com.sprint.mopl.user.domain.exception.UserErrorType;
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -33,9 +35,18 @@ public class UserQueryService implements UserQueryUseCase {
 
     public Optional<User> findByEmail(String email) {
         String normalizedEmail = User.normalizeEmail(email);
+
         if (normalizedEmail == null) {
             return Optional.empty();
         }
         return userJpaRepository.findByEmail(normalizedEmail);
+    }
+
+    public Map<UUID, User> getUsersByIds(Collection<UUID> userIds) {
+        throw new UnsupportedOperationException();
+    }
+
+    public boolean existsById(UUID userId) {
+        throw new UnsupportedOperationException();
     }
 }

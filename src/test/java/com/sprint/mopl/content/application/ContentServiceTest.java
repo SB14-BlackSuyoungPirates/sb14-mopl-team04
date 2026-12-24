@@ -15,8 +15,12 @@ import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
 import com.sprint.mopl.content.application.required.ThumbnailStorage;
 import com.sprint.mopl.content.domain.Content;
 import com.sprint.mopl.content.domain.ContentSource;
+import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.type.ContentType;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -210,6 +214,56 @@ class ContentServiceTest {
             completeTransaction(STATUS_ROLLED_BACK);
 
             then(thumbnailStorage).should().delete(UPLOADED_URL);
+        }
+    }
+
+    @Nested
+    @DisplayName("콘텐츠 단건 조회")
+    class Find {
+
+        @Test
+        @DisplayName("삭제되지 않은 콘텐츠를 찾아 응답으로 바꿔 돌려준다")
+        void returnsFoundContent() {
+            UUID id = UUID.randomUUID();
+            Content content =
+                    Content.createManual(
+                            ContentType.movie, "인셉션", "꿈속의 꿈", UPLOADED_URL, Set.of("SF", "스릴러"));
+            given(contentRepository.findByIdAndDeletedAtIsNull(id))
+                    .willReturn(Optional.of(content));
+
+            ContentDto result = contentService.find(id);
+
+            assertThat(result.type()).isEqualTo(ContentType.movie);
+            assertThat(result.title()).isEqualTo("인셉션");
+            assertThat(result.description()).isEqualTo("꿈속의 꿈");
+            assertThat(result.thumbnailUrl()).isEqualTo(UPLOADED_URL);
+            assertThat(result.tags()).containsExactlyInAnyOrder("SF", "스릴러");
+        }
+
+        @Test
+        @DisplayName("없거나 삭제된 콘텐츠면 CONTENT_NOT_FOUND를 던진다")
+        void throwsWhenNotFound() {
+            UUID id = UUID.randomUUID();
+            given(contentRepository.findByIdAndDeletedAtIsNull(id)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> contentService.find(id))
+                    .isInstanceOfSatisfying(
+                            MoplException.class,
+                            e ->
+                                    assertThat(e.getErrorType().name())
+                                            .isEqualTo("CONTENT_NOT_FOUND"));
+        }
+
+        // Content에는 @SQLRestriction이 없어 findById는 논리 삭제된 행까지 찾는다
+        @Test
+        @DisplayName("삭제된 콘텐츠까지 찾는 findById는 쓰지 않는다")
+        void doesNotUseFindById() {
+            UUID id = UUID.randomUUID();
+            given(contentRepository.findByIdAndDeletedAtIsNull(id)).willReturn(Optional.empty());
+
+            assertThatThrownBy(() -> contentService.find(id)).isInstanceOf(MoplException.class);
+
+            then(contentRepository).should(never()).findById(any());
         }
     }
 

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -14,8 +15,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
 import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
 import com.sprint.mopl.content.application.provided.ContentUseCase;
+import com.sprint.mopl.content.domain.exception.ContentErrorType;
 import com.sprint.mopl.global.config.SecurityConfig;
 import com.sprint.mopl.global.exception.GlobalExceptionHandler;
+import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.exception.SecurityErrorResponder;
 import com.sprint.mopl.global.type.ContentType;
 import java.nio.charset.StandardCharsets;
@@ -254,6 +257,60 @@ class ContentControllerTest {
 
             mockMvc.perform(multipart("/api/contents").file(requestPart(blankTitle)))
                     .andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Nested
+    @DisplayName("GET /api/contents/{contentId} — 단건 조회")
+    class Find {
+
+        @Test
+        @DisplayName("경로의 ID를 UseCase에 넘기고, 받은 콘텐츠를 200으로 응답한다")
+        void returnsContent() throws Exception {
+            UUID id = UUID.randomUUID();
+            given(contentUseCase.find(id))
+                    .willReturn(
+                            new ContentDto(
+                                    id,
+                                    ContentType.movie,
+                                    "인셉션",
+                                    "꿈속의 꿈",
+                                    "https://cdn.example.com/contents/poster.png",
+                                    List.of("SF"),
+                                    4.5,
+                                    10,
+                                    3L));
+
+            mockMvc.perform(get("/api/contents/{contentId}", id))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(id.toString()))
+                    .andExpect(jsonPath("$.title").value("인셉션"))
+                    .andExpect(jsonPath("$.tags[0]").value("SF"))
+                    .andExpect(jsonPath("$.averageRating").value(4.5))
+                    .andExpect(jsonPath("$.reviewCount").value(10))
+                    .andExpect(jsonPath("$.watcherCount").value(3));
+        }
+
+        @Test
+        @DisplayName("UseCase가 CONTENT_NOT_FOUND를 던지면 404와 공통 에러 형식으로 응답한다")
+        void returnsNotFound() throws Exception {
+            UUID id = UUID.randomUUID();
+            given(contentUseCase.find(id))
+                    .willThrow(new MoplException(ContentErrorType.CONTENT_NOT_FOUND));
+
+            mockMvc.perform(get("/api/contents/{contentId}", id))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.exceptionName").value("CONTENT_NOT_FOUND"));
+        }
+
+        @Test
+        @DisplayName("ID가 UUID 형식이 아니면 400이고 UseCase를 부르지 않는다")
+        void rejectsMalformedId() throws Exception {
+            mockMvc.perform(get("/api/contents/{contentId}", "not-a-uuid"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.exceptionName").value("INVALID_REQUEST"));
+
+            then(contentUseCase).should(never()).find(any());
         }
     }
 

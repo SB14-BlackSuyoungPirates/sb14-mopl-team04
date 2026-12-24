@@ -6,7 +6,10 @@ import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
 import com.sprint.mopl.content.application.provided.ContentUseCase;
 import com.sprint.mopl.content.application.required.ThumbnailStorage;
 import com.sprint.mopl.content.domain.Content;
+import com.sprint.mopl.content.domain.exception.ContentErrorType;
+import com.sprint.mopl.global.exception.MoplException;
 import java.util.HashSet;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +44,18 @@ public class ContentService implements ContentUseCase {
         Content saved = contentRepository.save(content);
 
         return ContentDto.from(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ContentDto find(UUID contentId) {
+
+        Content content =
+                contentRepository
+                        .findByIdAndDeletedAtIsNull(contentId)
+                        .orElseThrow(() -> new MoplException(ContentErrorType.CONTENT_NOT_FOUND));
+
+        return ContentDto.from(content);
     }
 
     private void deleteThumbnailOnRollback(String thumbnail) {

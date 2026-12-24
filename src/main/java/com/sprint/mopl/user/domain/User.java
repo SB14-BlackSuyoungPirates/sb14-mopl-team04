@@ -7,6 +7,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Table;
+import java.util.Locale;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -45,18 +46,21 @@ public class User extends BaseUpdatableEntity {
     }
 
     public static String normalizeEmail(String email) {
-        throw new UnsupportedOperationException();
+        if (email == null) {
+            return null;
+        }
+        return email.strip().toLowerCase(Locale.ROOT);
     }
 
     public static User create(String email, String encodedPassword, String name) {
-        throw new UnsupportedOperationException();
+        return new User(normalizeEmail(email), encodedPassword, name.strip(), null, Role.USER);
     }
 
     public static User createAdmin(String email, String encodedPassword, String name) {
-        throw new UnsupportedOperationException();
+        return new User(normalizeEmail(email), encodedPassword, name.strip(), null, Role.ADMIN);
     }
 
     public static User createSocial(String email, String name, String profileImageUrl) {
-        throw new UnsupportedOperationException();
+        return new User(normalizeEmail(email), null, name.strip(), profileImageUrl, Role.USER);
     }
 }

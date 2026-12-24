@@ -1,8 +1,11 @@
 package com.sprint.mopl.content.adapter.storage;
 
 import com.sprint.mopl.content.application.required.ThumbnailStorage;
+import com.sprint.mopl.content.domain.exception.ContentErrorType;
 import com.sprint.mopl.global.config.S3Properties;
+import com.sprint.mopl.global.exception.MoplException;
 import io.awspring.cloud.s3.ObjectMetadata;
+import io.awspring.cloud.s3.S3Exception;
 import io.awspring.cloud.s3.S3Resource;
 import io.awspring.cloud.s3.S3Template;
 import java.io.IOException;
@@ -20,6 +23,12 @@ public class S3ThumbnailStorage implements ThumbnailStorage {
 
     @Override
     public String upload(MultipartFile file) {
+
+        String contentType = file.getContentType();
+        if (contentType == null || !contentType.startsWith("image/")) {
+            throw new MoplException(ContentErrorType.INVALID_THUMBNAIL_TYPE);
+        }
+
         String key = "contents/" + UUID.randomUUID();
 
         try {
@@ -31,8 +40,8 @@ public class S3ThumbnailStorage implements ThumbnailStorage {
                             ObjectMetadata.builder().contentType(file.getContentType()).build());
 
             return resource.getURL().toString();
-        } catch (IOException e) {
-            throw new IllegalStateException("썸네일 업로드 실패", e);
+        } catch (IOException | S3Exception e) {
+            throw new MoplException(ContentErrorType.THUMBNAIL_UPLOAD_FAILED, e);
         }
     }
 

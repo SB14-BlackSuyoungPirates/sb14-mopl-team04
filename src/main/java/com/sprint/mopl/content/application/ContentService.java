@@ -35,8 +35,17 @@ public class ContentService implements ContentUseCase {
                         thumbnailUrl,
                         new HashSet<>(request.tags()));
 
-        Content save = contentRepository.save(content);
+        Content saved;
 
-        return ContentDto.from(save);
+        try {
+            saved = contentRepository.save(content);
+        } catch (RuntimeException e) {
+            if (!thumbnailUrl.isEmpty()) {
+                thumbnailStorage.delete(thumbnailUrl);
+            }
+            throw e;
+        }
+
+        return ContentDto.from(saved);
     }
 }

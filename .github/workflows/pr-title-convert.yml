@@ -19,9 +19,9 @@ jobs:
           script: |
             const title = context.payload.pull_request.title;
 
-            // 전체 단어든 단축키든 같은 [Type]으로 변환 (모플 타입 기준)
+            // 전체 단어든 단축키든 같은 [Type]으로 변환 (모플 타입 기준, 대소문자 무관 · feature 별칭 허용)
             const map = {
-              feat: "[Feat]", f: "[Feat]",
+              feature: "[Feat]", feat: "[Feat]", f: "[Feat]",
               fix: "[Fix]", x: "[Fix]",
               refactor: "[Refactor]", r: "[Refactor]",
               docs: "[Docs]", d: "[Docs]",
@@ -35,11 +35,14 @@ jobs:
               "[Feat]": "✨", "[Fix]": "🛠️", "[Refactor]": "♻️", "[Docs]": "📚",
               "[Chore]": "⚙️", "[Test]": "🔍", "[Deploy]": "🚀", "[Workflow]": "🔧",
             };
-            const typed = (text) => text.match(/^(?:\p{Extended_Pictographic}️?\s*)?(\[(?:Feat|Fix|Refactor|Docs|Chore|Test|Deploy|Workflow)\])([\s\S]*)$/u);
-            const withEmoji = (m) => `${emoji[m[1]]} ${m[1]}${m[2]}`;
+            const typed = (text) => text.match(/^(?:\p{Extended_Pictographic}\uFE0F?\s*)?\[(feature|feat|fix|refactor|docs|chore|test|deploy|workflow)\]([\s\S]*)$/iu);
+            const withEmoji = (m) => {
+              const tag = map[m[1].toLowerCase()];
+              return `${emoji[tag]} ${tag}${m[2]}`;
+            };
 
             const head = typed(title);
-            if (!head && /\[(?:Feat|Fix|Refactor|Docs|Chore|Test|Deploy|Workflow)\]/.test(title)) {
+            if (!head && /\[(?:feature|feat|fix|refactor|docs|chore|test|deploy|workflow)\]/i.test(title)) {
               core.setFailed(`[타입] 앞에 다른 글자가 있어 제목을 바꾸지 않았어요: "${title}"`);
               return;
             }
@@ -48,18 +51,19 @@ jobs:
               return;
             }
 
-            // 콜론(:), 세미콜론(;), 그리고 커밋 형식("feat(user) : [green] 설명 [#12]")까지 모두 인식
-            const matched = title.match(/^(feat|fix|refactor|docs|chore|test|deploy|workflow|dp|f|x|r|d|c|t|y|w)(?:\([a-z,]+\))?\s*[:;]\s*(.+)$/);
+            // 콜론(:), 세미콜론(;), 대소문자·feature 별칭, 커밋 형식("feat(user) : [green] 설명 [#12]")까지 모두 인식
+            const matched = title.match(/^(feature|feat|fix|refactor|docs|chore|test|deploy|workflow|dp|f|x|r|d|c|t|y|w)(?:\([a-z,]+\))?\s*[:;]\s*(.+)$/i);
             let newTitle;
             if (head) {
               newTitle = withEmoji(head);
             } else if (matched) {
               const [, type, rawDesc] = matched;
+              const tag = map[type.toLowerCase()];
               // 커밋 메시지에서 온 제목이면 TDD 태그([red]/[green]/[blue])와 끝의 [#번호]를 뗌
               const description = rawDesc
                 .replace(/^\[(?:red|green|blue)\]\s*/i, "")
                 .replace(/\s*\[#\d+\]\s*$/, "");
-              newTitle = `${emoji[map[type]]} ${map[type]} : ${description}`;
+              newTitle = `${emoji[tag]} ${tag} : ${description}`;
             } else {
               // 커밋이 2개 이상이면 GitHub이 브랜치 이름을 제목으로 채움 —
               // 브랜치({타입}/{도메인}-{이슈번호}-{키워드} 또는 {타입}/{이슈번호}-{키워드})에서 이슈 번호를 찾아 이슈 제목을 가져옴

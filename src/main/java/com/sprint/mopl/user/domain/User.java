@@ -16,6 +16,7 @@ import lombok.NoArgsConstructor;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class User extends BaseUpdatableEntity {
+
     @Column(nullable = false, unique = true)
     private String email;
 
@@ -33,4 +34,29 @@ public class User extends BaseUpdatableEntity {
 
     @Column(nullable = false)
     private boolean locked = false;
+
+    private User(String email, String password, String name, String profileImageUrl, Role role) {
+        this.email = email;
+        this.password = password;
+        this.name = name;
+        this.profileImageUrl = profileImageUrl;
+        this.role = role;
+        this.locked = false;
+    }
+
+    public static String normalizeEmail(String email) {
+        throw new UnsupportedOperationException();
+    }
+
+    public static User create(String email, String encodedPassword, String name) {
+        throw new UnsupportedOperationException();
+    }
+
+    public static User createAdmin(String email, String encodedPassword, String name) {
+        throw new UnsupportedOperationException();
+    }
+
+    public static User createSocial(String email, String name, String profileImageUrl) {
+        throw new UnsupportedOperationException();
+    }
 }

@@ -1,13 +1,31 @@
 package com.sprint.mopl.user.application;
 
 import com.sprint.mopl.user.application.provided.UserUseCase;
+import com.sprint.mopl.user.domain.User;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-// 다른 도메인이 user 기능을 사용할 때 거치는 파사드. <- 다른 도메인에서 usecase를 가져온다.
 @Service
 @RequiredArgsConstructor
 public class UserApplicationService implements UserUseCase {
+
     private final UserQueryService userQueryService;
     private final UserCommandService userCommandService;
+
+    @Override
+    public User getUser(UUID userId) {
+        return userQueryService.getUser(userId);
+    }
+
+    @Override
+    public Optional<User> findById(UUID userId) {
+        return userQueryService.findById(userId);
+    }
+
+    @Override
+    public Optional<User> findByEmail(String email) {
+        return userQueryService.findByEmail(email);
+    }
 }

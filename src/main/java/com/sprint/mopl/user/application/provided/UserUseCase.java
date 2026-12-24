@@ -1,3 +1,14 @@
 package com.sprint.mopl.user.application.provided;
 
-public interface UserUseCase {}
+import com.sprint.mopl.user.domain.User;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface UserUseCase {
+
+    User getUser(UUID userId);
+
+    Optional<User> findById(UUID userId);
+
+    Optional<User> findByEmail(String email);
+}

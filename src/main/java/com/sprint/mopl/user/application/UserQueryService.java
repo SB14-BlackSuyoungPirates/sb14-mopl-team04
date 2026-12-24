@@ -47,6 +47,8 @@ public class UserQueryService implements UserQueryUseCase {
     }
 
     public Map<UUID, User> getUsersByIds(Collection<UUID> userIds) {
+        // -> id 기준 Map에 담아 Map.copyOf로 반환
+
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();
         }
@@ -58,10 +60,15 @@ public class UserQueryService implements UserQueryUseCase {
         for (User user : users) {
             result.put(user.getId(), user);
         }
+
         return Map.copyOf(result);
     }
 
     public boolean existsById(UUID userId) {
         return userJpaRepository.existsById(userId);
+    }
+
+    public boolean matchesPassword(User user, String rawPassword) {
+        throw new UnsupportedOperationException();
     }
 }

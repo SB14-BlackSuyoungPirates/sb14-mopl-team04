@@ -40,4 +40,9 @@ public class UserApplicationService implements UserUseCase {
     public boolean existsById(UUID userId) {
         return userQueryService.existsById(userId);
     }
+
+    @Override
+    public boolean matchesPassword(User user, String rawPassword) {
+        return userQueryService.matchesPassword(user, rawPassword);
+    }
 }

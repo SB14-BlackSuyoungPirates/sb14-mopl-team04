@@ -17,4 +17,6 @@ public interface UserUseCase {
     Map<UUID, User> getUsersByIds(Collection<UUID> userIds);
 
     boolean existsById(UUID userId);
+
+    boolean matchesPassword(User user, String rawPassword);
 }

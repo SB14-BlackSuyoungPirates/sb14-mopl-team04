@@ -82,4 +82,21 @@ class UserQueryServiceTest {
         assertThat(result).isEmpty();
         verifyNoInteractions(userJpaRepository);
     }
+
+    @Test
+    @DisplayName("matchesPassword는 사용자의 저장 해시로 비밀번호 비교를 위임한다")
+    void matchesPassword_delegatesToHasher() {
+        User user = User.create("user@mopl.io", "{bcrypt}hash", "유저");
+        given(passwordHasher.matches("Pass1234!", "{bcrypt}hash")).willReturn(true);
+
+        assertThat(userQueryService.matchesPassword(user, "Pass1234!")).isTrue();
+    }
+
+    @Test
+    @DisplayName("matchesPassword는 사용자가 null이면 비교하지 않고 false를 반환한다")
+    void matchesPassword_returnsFalseWhenUserIsNull() {
+        assertThat(userQueryService.matchesPassword(null, "Pass1234!")).isFalse();
+
+        verifyNoInteractions(passwordHasher);
+    }
 }

@@ -69,6 +69,9 @@ public class UserQueryService implements UserQueryUseCase {
     }
 
     public boolean matchesPassword(User user, String rawPassword) {
-        throw new UnsupportedOperationException();
+        if (user == null) {
+            return false;
+        }
+        return passwordHasher.matches(rawPassword, user.getPassword());
     }
 }

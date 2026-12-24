@@ -2,6 +2,7 @@ package com.sprint.mopl.global.validation;
 
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
+import java.nio.charset.StandardCharsets;
 
 public class MaxUtf8BytesValidator implements ConstraintValidator<MaxUtf8Bytes, String> {
 
@@ -9,11 +10,15 @@ public class MaxUtf8BytesValidator implements ConstraintValidator<MaxUtf8Bytes, 
 
     @Override
     public void initialize(MaxUtf8Bytes annotation) {
-        throw new UnsupportedOperationException();
+        this.maxBytes = annotation.value();
     }
 
     @Override
     public boolean isValid(String value, ConstraintValidatorContext context) {
-        throw new UnsupportedOperationException();
+        // null 검사는 @NotBlank 담당이라 여기서는 통과시켜 에러 메시지 중복을 막는다.
+        if (value == null) {
+            return true;
+        }
+        return value.getBytes(StandardCharsets.UTF_8).length <= maxBytes;
     }
 }

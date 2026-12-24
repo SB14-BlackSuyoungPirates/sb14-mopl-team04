@@ -1,6 +1,7 @@
 package com.sprint.mopl.user.adapter.crypto;
 
 import com.sprint.mopl.user.application.required.PasswordHasher;
+import java.nio.charset.StandardCharsets;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -16,11 +17,18 @@ public class DelegatingPasswordHasher implements PasswordHasher {
 
     @Override
     public String hash(String rawPassword) {
-        throw new UnsupportedOperationException();
+        return encoder.encode(rawPassword);
     }
 
     @Override
     public boolean matches(String rawPassword, String encodedPassword) {
-        throw new UnsupportedOperationException();
+        // 소셜 가입 사용자는 저장된 해시가 없으므로 일반 로그인을 불일치로 처리한다.
+        if (rawPassword == null || encodedPassword == null || encodedPassword.isBlank()) {
+            return false;
+        }
+        if (rawPassword.getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES) {
+            return false;
+        }
+        return encoder.matches(rawPassword, encodedPassword);
     }
 }

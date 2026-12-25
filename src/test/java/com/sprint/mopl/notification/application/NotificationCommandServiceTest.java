@@ -1,0 +1,100 @@
+package com.sprint.mopl.notification.application;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.sprint.mopl.notification.adapter.persistence.NotificationReceiverJpaRepository;
+import com.sprint.mopl.notification.domain.NotificationMessage;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+
+class NotificationCommandServiceTest {
+
+    private static final UUID FIRST_CURSOR = new UUID(0L, 0L);
+    private static final UUID ACTOR_ID = UUID.randomUUID();
+    private static final UUID RECEIVER_ID = UUID.randomUUID();
+    private static final NotificationMessage MESSAGE = NotificationMessage.followed(ACTOR_ID, "우디");
+
+    private final NotificationReceiverJpaRepository receiverRepository =
+            mock(NotificationReceiverJpaRepository.class);
+    private final NotificationWriter writer = mock(NotificationWriter.class);
+    private final NotificationCommandService service =
+            new NotificationCommandService(receiverRepository, writer);
+
+    @Test
+    @DisplayName("본인 행동으로 생긴 알림은 본인에게 보내지 않는다")
+    void skipsSelf() {
+        service.notifyUser(ACTOR_ID, ACTOR_ID, MESSAGE);
+
+        verify(writer, never()).saveNew(any(), any());
+    }
+
+    @Test
+    @DisplayName("동시에 저장되어 유니크 제약에 걸리면 한 번 다시 시도한다")
+    void retriesOnceOnConflict() {
+        when(writer.saveNew(any(), any()))
+                .thenThrow(new DataIntegrityViolationException("duplicate"))
+                .thenReturn(0);
+
+        service.notifyUser(RECEIVER_ID, ACTOR_ID, MESSAGE);
+
+        verify(writer, times(2)).saveNew(List.of(RECEIVER_ID), MESSAGE);
+    }
+
+    @Test
+    @DisplayName("팔로워를 묶음으로 나눠 읽고, 마지막 ID 다음부터 이어서 저장한다")
+    void readsNextPageFromLastId() {
+        List<UUID> firstPage = randomIds(NotificationCommandService.PAGE_SIZE);
+        List<UUID> secondPage = randomIds(3);
+        when(receiverRepository.findFollowerIds(eq(ACTOR_ID), eq(FIRST_CURSOR), any()))
+                .thenReturn(firstPage);
+        when(receiverRepository.findFollowerIds(eq(ACTOR_ID), eq(firstPage.getLast()), any()))
+                .thenReturn(secondPage);
+
+        service.notifyFollowers(ACTOR_ID, MESSAGE);
+
+        verify(writer).saveNew(firstPage, MESSAGE);
+        verify(writer).saveNew(secondPage, MESSAGE);
+    }
+
+    @Test
+    @DisplayName("한 묶음 저장이 실패해도 다음 묶음은 저장한다")
+    void continuesAfterPageFailure() {
+        List<UUID> firstPage = randomIds(NotificationCommandService.PAGE_SIZE);
+        List<UUID> secondPage = randomIds(3);
+        when(receiverRepository.findFollowerIds(eq(ACTOR_ID), eq(FIRST_CURSOR), any()))
+                .thenReturn(firstPage);
+        when(receiverRepository.findFollowerIds(eq(ACTOR_ID), eq(firstPage.getLast()), any()))
+                .thenReturn(secondPage);
+        when(writer.saveNew(firstPage, MESSAGE)).thenThrow(new IllegalStateException("DB 오류"));
+
+        service.notifyFollowers(ACTOR_ID, MESSAGE);
+
+        verify(writer).saveNew(secondPage, MESSAGE);
+    }
+
+    @Test
+    @DisplayName("소유자가 자기 플레이리스트를 구독했어도 콘텐츠 추가 알림에서 제외한다")
+    void excludesActorFromSubscribers() {
+        UUID playlistId = UUID.randomUUID();
+        when(receiverRepository.findSubscriberIds(eq(playlistId), eq(FIRST_CURSOR), any()))
+                .thenReturn(List.of(RECEIVER_ID, ACTOR_ID));
+
+        service.notifySubscribers(playlistId, ACTOR_ID, MESSAGE);
+
+        verify(writer).saveNew(List.of(RECEIVER_ID), MESSAGE);
+    }
+
+    private static List<UUID> randomIds(int size) {
+        return Stream.generate(UUID::randomUUID).limit(size).toList();
+    }
+}

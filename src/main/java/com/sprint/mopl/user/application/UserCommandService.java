@@ -20,6 +20,8 @@ public class UserCommandService implements UserCommandUseCase {
     // PostgreSQL이 V1__init.sql의 컬럼 UNIQUE 제약에 자동으로 붙인 이름
     private static final String EMAIL_UNIQUE_CONSTRAINT = "users_email_key";
     private static final String NAME_UNIQUE_CONSTRAINT = "users_name_key";
+    private static final String DEFAULT_SOCIAL_NAME = "mopl_user";
+    private static final int NAME_MAX_LENGTH = 50;
 
     private final UserJpaRepository userJpaRepository;
     private final PasswordHasher passwordHasher;
@@ -45,6 +47,35 @@ public class UserCommandService implements UserCommandUseCase {
         } catch (DataIntegrityViolationException e) {
             throw translateDuplicateConstraint(e);
         }
+    }
+
+    @Override
+    public User createSocialUser(String email, String name, String profileImageUrl) {
+        throw new UnsupportedOperationException();
+    }
+
+    // 소셜 제공자의 닉네임은 비어 있거나 기존 이름과 겹칠 수 있어, 50자 안에서 "_숫자" 접미사로 고유하게 만든다.
+    private String resolveUniqueSocialName(String name) {
+        String base = (name == null || name.isBlank()) ? DEFAULT_SOCIAL_NAME : name.strip();
+        String candidate = truncate(base, NAME_MAX_LENGTH);
+        int suffix = 1;
+        while (userJpaRepository.existsByName(candidate)) {
+            String tail = "_" + suffix++;
+            candidate = truncate(base, NAME_MAX_LENGTH - tail.length()) + tail;
+        }
+        return candidate;
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value.length() <= maxLength) {
+            return value;
+        }
+        int end = maxLength;
+        // 이모지처럼 두 칸을 쓰는 문자가 잘려 깨지지 않도록 한 칸 앞에서 자른다.
+        if (Character.isHighSurrogate(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(0, end);
     }
 
     private RuntimeException translateDuplicateConstraint(DataIntegrityViolationException e) {

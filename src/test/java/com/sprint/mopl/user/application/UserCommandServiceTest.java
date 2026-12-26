@@ -102,4 +102,34 @@ class UserCommandServiceTest {
 
         assertThatThrownBy(() -> userCommandService.create(cmd)).isSameAs(unknown);
     }
+
+    @Test
+    @DisplayName("소셜 가입 시 이미 가입된 이메일이면 EMAIL_ALREADY_EXISTS 예외를 던진다")
+    void createSocialUser_throwsOnDuplicateEmail() {
+        given(userJpaRepository.existsByEmail("dup@kakao.com")).willReturn(true);
+
+        assertThatThrownBy(
+                        () -> userCommandService.createSocialUser(" Dup@Kakao.com ", "닉네임", null))
+                .isInstanceOf(MoplException.class)
+                .extracting("errorType")
+                .isEqualTo(UserErrorType.EMAIL_ALREADY_EXISTS);
+    }
+
+    @Test
+    @DisplayName("소셜 가입 시 이름이 겹치면 _숫자 접미사를 붙이고 비밀번호 없이 저장한다")
+    void createSocialUser_appendsSuffixWhenNameTaken() {
+        given(userJpaRepository.existsByEmail("k@kakao.com")).willReturn(false);
+        given(userJpaRepository.existsByName("닉네임")).willReturn(true);
+        given(userJpaRepository.existsByName("닉네임_1")).willReturn(true);
+        given(userJpaRepository.existsByName("닉네임_2")).willReturn(false);
+        given(userJpaRepository.saveAndFlush(any(User.class)))
+                .willAnswer(inv -> inv.getArgument(0));
+
+        User created =
+                userCommandService.createSocialUser("k@kakao.com", " 닉네임 ", "https://cdn/p.png");
+
+        assertThat(created.getName()).isEqualTo("닉네임_2");
+        assertThat(created.getPassword()).isNull();
+        assertThat(created.getProfileImageUrl()).isEqualTo("https://cdn/p.png");
+    }
 }

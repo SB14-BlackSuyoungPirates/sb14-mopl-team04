@@ -45,4 +45,9 @@ public class UserApplicationService implements UserUseCase {
     public boolean matchesPassword(User user, String rawPassword) {
         return userQueryService.matchesPassword(user, rawPassword);
     }
+
+    @Override
+    public User createSocialUser(String email, String name, String profileImageUrl) {
+        return userCommandService.createSocialUser(email, name, profileImageUrl);
+    }
 }

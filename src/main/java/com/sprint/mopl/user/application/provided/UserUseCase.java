@@ -19,4 +19,6 @@ public interface UserUseCase {
     boolean existsById(UUID userId);
 
     boolean matchesPassword(User user, String rawPassword);
+
+    User createSocialUser(String email, String name, String profileImageUrl);
 }

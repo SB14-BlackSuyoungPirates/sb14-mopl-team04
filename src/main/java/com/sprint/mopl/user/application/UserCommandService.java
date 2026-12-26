@@ -26,7 +26,25 @@ public class UserCommandService implements UserCommandUseCase {
 
     @Override
     public User create(CreateUserCommand command) {
-        throw new UnsupportedOperationException();
+        String normalizedEmail = User.normalizeEmail(command.email());
+        String trimmedName = command.name().strip();
+
+        if (userJpaRepository.existsByEmail(normalizedEmail)) {
+            throw new MoplException(UserErrorType.EMAIL_ALREADY_EXISTS);
+        }
+        if (userJpaRepository.existsByName(trimmedName)) {
+            throw new MoplException(UserErrorType.NAME_ALREADY_EXISTS);
+        }
+
+        String encodedPassword = passwordHasher.hash(command.password());
+        User user = User.create(normalizedEmail, encodedPassword, trimmedName);
+
+        // 사전 검사를 동시에 통과한 요청은 DB UNIQUE 제약에서 걸리므로, 즉시 flush해 여기서 400으로 번역한다.
+        try {
+            return userJpaRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException e) {
+            throw translateDuplicateConstraint(e);
+        }
     }
 
     private RuntimeException translateDuplicateConstraint(DataIntegrityViolationException e) {

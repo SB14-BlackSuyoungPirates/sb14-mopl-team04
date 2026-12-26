@@ -16,6 +16,13 @@ public record UserDto(
         ) {
 
     public static UserDto from(User user) {
-        throw new UnsupportedOperationException();
+        return new UserDto(
+                user.getId(),
+                user.getCreatedAt(),
+                user.getEmail(),
+                user.getName(),
+                user.getProfileImageUrl(),
+                user.getRole(),
+                user.isLocked());
     }
 }

@@ -51,7 +51,19 @@ public class UserCommandService implements UserCommandUseCase {
 
     @Override
     public User createSocialUser(String email, String name, String profileImageUrl) {
-        throw new UnsupportedOperationException();
+        String normalizedEmail = User.normalizeEmail(email);
+        if (userJpaRepository.existsByEmail(normalizedEmail)) {
+            throw new MoplException(UserErrorType.EMAIL_ALREADY_EXISTS);
+        }
+
+        String uniqueName = resolveUniqueSocialName(name);
+        User socialUser = User.createSocial(normalizedEmail, uniqueName, profileImageUrl);
+
+        try {
+            return userJpaRepository.saveAndFlush(socialUser);
+        } catch (DataIntegrityViolationException e) {
+            throw translateDuplicateConstraint(e);
+        }
     }
 
     // 소셜 제공자의 닉네임은 비어 있거나 기존 이름과 겹칠 수 있어, 50자 안에서 "_숫자" 접미사로 고유하게 만든다.

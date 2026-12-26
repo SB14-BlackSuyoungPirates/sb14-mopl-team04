@@ -2,8 +2,10 @@ package com.sprint.mopl.user.adapter.web;
 
 import com.sprint.mopl.user.adapter.web.dto.request.UserCreateRequest;
 import com.sprint.mopl.user.adapter.web.dto.response.UserDto;
+import com.sprint.mopl.user.application.provided.command.CreateUserCommand;
 import com.sprint.mopl.user.application.provided.command.UserCommandUseCase;
 import com.sprint.mopl.user.application.provided.query.UserQueryUseCase;
+import com.sprint.mopl.user.domain.User;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -11,6 +13,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,7 +38,10 @@ public class UserApiController {
         @ApiResponse(responseCode = "400", description = "잘못된 요청 (검증 실패·이메일/이름 중복)")
     })
     public ResponseEntity<UserDto> signUp(@Valid @RequestBody UserCreateRequest request) {
-        throw new UnsupportedOperationException();
+        CreateUserCommand command =
+                new CreateUserCommand(request.name(), request.email(), request.password());
+        User created = userCommandUseCase.create(command);
+        return ResponseEntity.status(HttpStatus.CREATED).body(UserDto.from(created));
     }
 
     @GetMapping("/{userId}")
@@ -45,6 +51,7 @@ public class UserApiController {
         @ApiResponse(responseCode = "404", description = "사용자 없음")
     })
     public ResponseEntity<UserDto> getUser(@PathVariable UUID userId) {
-        throw new UnsupportedOperationException();
+        User user = userQueryUseCase.getUser(userId);
+        return ResponseEntity.ok(UserDto.from(user));
     }
 }

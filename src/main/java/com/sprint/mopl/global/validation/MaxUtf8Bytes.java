@@ -8,7 +8,6 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-// BCrypt는 UTF-8 72바이트까지만 처리하므로 글자 수가 아닌 바이트 길이로 제한한다.
 @Documented
 @Constraint(validatedBy = MaxUtf8BytesValidator.class)
 @Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.RECORD_COMPONENT})

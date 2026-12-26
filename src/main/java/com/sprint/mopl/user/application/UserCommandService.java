@@ -17,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class UserCommandService implements UserCommandUseCase {
 
-    // PostgreSQL이 V1__init.sql의 컬럼 UNIQUE 제약에 자동으로 붙인 이름
     private static final String EMAIL_UNIQUE_CONSTRAINT = "users_email_key";
     private static final String NAME_UNIQUE_CONSTRAINT = "users_name_key";
     private static final String DEFAULT_SOCIAL_NAME = "mopl_user";
@@ -41,7 +40,6 @@ public class UserCommandService implements UserCommandUseCase {
         String encodedPassword = passwordHasher.hash(command.password());
         User user = User.create(normalizedEmail, encodedPassword, trimmedName);
 
-        // 사전 검사를 동시에 통과한 요청은 DB UNIQUE 제약에서 걸리므로, 즉시 flush해 여기서 400으로 번역한다.
         try {
             return userJpaRepository.saveAndFlush(user);
         } catch (DataIntegrityViolationException e) {
@@ -66,7 +64,6 @@ public class UserCommandService implements UserCommandUseCase {
         }
     }
 
-    // 소셜 제공자의 닉네임은 비어 있거나 기존 이름과 겹칠 수 있어, 50자 안에서 "_숫자" 접미사로 고유하게 만든다.
     private String resolveUniqueSocialName(String name) {
         String base = (name == null || name.isBlank()) ? DEFAULT_SOCIAL_NAME : name.strip();
         String candidate = truncate(base, NAME_MAX_LENGTH);
@@ -83,7 +80,6 @@ public class UserCommandService implements UserCommandUseCase {
             return value;
         }
         int end = maxLength;
-        // 이모지처럼 두 칸을 쓰는 문자가 잘려 깨지지 않도록 한 칸 앞에서 자른다.
         if (Character.isHighSurrogate(value.charAt(end - 1))) {
             end--;
         }

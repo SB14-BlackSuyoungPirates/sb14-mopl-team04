@@ -47,7 +47,6 @@ public class UserQueryService implements UserQueryUseCase {
     }
 
     public Map<UUID, User> getUsersByIds(Collection<UUID> userIds) {
-        // -> id 기준 Map에 담아 Map.copyOf로 반환
 
         if (userIds == null || userIds.isEmpty()) {
             return Map.of();

@@ -6,7 +6,6 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.event.Level;
 import org.springframework.http.HttpStatus;
 
-// 사용자 에러 : 담당자가 필요할 때 한 줄씩 추가
 @Getter
 @RequiredArgsConstructor
 public enum UserErrorType implements ErrorType {

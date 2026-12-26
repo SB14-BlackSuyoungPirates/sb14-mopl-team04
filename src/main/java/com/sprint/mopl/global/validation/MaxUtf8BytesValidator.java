@@ -15,7 +15,6 @@ public class MaxUtf8BytesValidator implements ConstraintValidator<MaxUtf8Bytes, 
 
     @Override
     public boolean isValid(String value, ConstraintValidatorContext context) {
-        // null 검사는 @NotBlank 담당이라 여기서는 통과시켜 에러 메시지 중복을 막는다.
         if (value == null) {
             return true;
         }

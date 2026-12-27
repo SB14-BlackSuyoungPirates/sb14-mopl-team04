@@ -1,1 +1,6 @@
 # DB 설정(Flyway 켜기 · validate)은 application.yaml 공통 설정을 그대로 씀
+
+mopl:
+  jwt:
+    secret: test-jwt-secret-key-at-least-32-bytes-long-for-hs256
+    cookie-secure: false

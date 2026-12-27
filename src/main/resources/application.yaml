@@ -70,6 +70,11 @@ management:
       application: ${spring.application.name}
 
 mopl:
+  jwt:
+    secret: ${JWT_SECRET}
+    access-token-expiration: 30m
+    refresh-token-expiration: 7d
+    cookie-secure: true
   storage:
     s3:
       bucket: ${AWS_S3_BUCKET:}  # 로컬은 개발용 버킷, 배포는 운영 버킷 이름

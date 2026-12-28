@@ -17,6 +17,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -52,9 +53,9 @@ public class ConversationApiController {
             @RequestParam(required = false) String keywordLike,
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) UUID idAfter,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit,
-            @RequestParam(defaultValue = "createdAt") String sortBy,
-            @RequestParam(defaultValue = "DESCENDING") SortDirection sortDirection) {
+            @RequestParam @Min(1) @Max(100) int limit,
+            @RequestParam @NotBlank String sortBy,
+            @RequestParam SortDirection sortDirection) {
         ConversationListRequest request =
                 new ConversationListRequest(
                         keywordLike, cursor, idAfter, limit, sortBy, sortDirection);

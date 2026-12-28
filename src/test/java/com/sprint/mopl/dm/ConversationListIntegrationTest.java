@@ -32,6 +32,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @IntegrationTest
@@ -92,6 +93,14 @@ class ConversationListIntegrationTest {
         return new LoginUser(user.getId(), user.getEmail(), Role.USER);
     }
 
+    private MockHttpServletRequestBuilder listConversations(User me) {
+        return get("/api/conversations")
+                .param("limit", "20")
+                .param("sortBy", "createdAt")
+                .param("sortDirection", "DESCENDING")
+                .with(user(loginUser(me)));
+    }
+
     @Test
     @DisplayName("GET /api/conversations — 본인 참여 방만 조회되고 상대방 이름·이메일 대소문자 무시 검색이 동작한다")
     void getConversations_filtersByParticipantAndKeywordIgnoreCase() throws Exception {
@@ -109,35 +118,26 @@ class ConversationListIntegrationTest {
         conversationCommandUseCase.create(
                 alice.getId(), new ConversationCreateRequest(charlie.getId()));
 
-        mockMvc.perform(get("/api/conversations").with(user(loginUser(me))))
+        mockMvc.perform(listConversations(me))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.totalCount").value(2))
                 .andExpect(jsonPath("$.hasNext").value(false));
 
-        mockMvc.perform(
-                        get("/api/conversations")
-                                .param("keywordLike", "alice")
-                                .with(user(loginUser(me))))
+        mockMvc.perform(listConversations(me).param("keywordLike", "alice"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.totalCount").value(1))
                 .andExpect(jsonPath("$.data[0].id").value(roomAlice.id().toString()))
                 .andExpect(jsonPath("$.data[0].with.name").value("AliceKim"));
 
-        mockMvc.perform(
-                        get("/api/conversations")
-                                .param("keywordLike", "BOB@MOPL")
-                                .with(user(loginUser(me))))
+        mockMvc.perform(listConversations(me).param("keywordLike", "BOB@MOPL"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.totalCount").value(1))
                 .andExpect(jsonPath("$.data[0].id").value(roomBob.id().toString()));
 
-        mockMvc.perform(
-                        get("/api/conversations")
-                                .param("keywordLike", "meuser")
-                                .with(user(loginUser(me))))
+        mockMvc.perform(listConversations(me).param("keywordLike", "meuser"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0))
                 .andExpect(jsonPath("$.totalCount").value(0));
@@ -171,7 +171,7 @@ class ConversationListIntegrationTest {
         DirectMessage sentMsg =
                 saveDirectMessage(sentByMeRoom.id(), me, receiverPartner, "내가 보낸 메시지", false);
 
-        mockMvc.perform(get("/api/conversations").with(user(loginUser(me))))
+        mockMvc.perform(listConversations(me))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(3))
                 .andExpect(jsonPath("$.data[0].id").value(unreadRoom.id().toString()))
@@ -252,6 +252,7 @@ class ConversationListIntegrationTest {
                 mockMvc.perform(
                                 get("/api/conversations")
                                         .param("limit", "5")
+                                        .param("sortBy", "createdAt")
                                         .param("sortDirection", "ASCENDING")
                                         .with(user(loginUser(me))))
                         .andExpect(status().isOk())
@@ -265,32 +266,67 @@ class ConversationListIntegrationTest {
     }
 
     @Test
-    @DisplayName("GET /api/conversations — 잘못된 cursor·idAfter·sortBy·limit은 400을 반환한다")
-    void getConversations_invalidParamsReturnBadRequest() throws Exception {
+    @DisplayName("GET /api/conversations — 필수 파라미터 누락 및 잘못된 cursor·idAfter·sortBy·limit은 400을 반환한다")
+    void getConversations_invalidOrMissingParamsReturnBadRequest() throws Exception {
         User me = saveUser("invalid@mopl.test", "검증유저");
 
         mockMvc.perform(
                         get("/api/conversations")
-                                .param("cursor", "not-a-date")
+                                .param("sortBy", "createdAt")
+                                .param("sortDirection", "DESCENDING")
                                 .with(user(loginUser(me))))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(
                         get("/api/conversations")
-                                .param("idAfter", UUID.randomUUID().toString())
+                                .param("limit", "20")
+                                .param("sortDirection", "DESCENDING")
                                 .with(user(loginUser(me))))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(
                         get("/api/conversations")
+                                .param("limit", "20")
+                                .param("sortBy", "   ")
+                                .param("sortDirection", "DESCENDING")
+                                .with(user(loginUser(me))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(
+                        get("/api/conversations")
+                                .param("limit", "20")
+                                .param("sortBy", "createdAt")
+                                .with(user(loginUser(me))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(listConversations(me).param("cursor", "not-a-date"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(listConversations(me).param("idAfter", UUID.randomUUID().toString()))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(
+                        get("/api/conversations")
+                                .param("limit", "20")
                                 .param("sortBy", "unknown")
+                                .param("sortDirection", "DESCENDING")
                                 .with(user(loginUser(me))))
                 .andExpect(status().isBadRequest());
 
-        mockMvc.perform(get("/api/conversations").param("limit", "0").with(user(loginUser(me))))
+        mockMvc.perform(
+                        get("/api/conversations")
+                                .param("limit", "0")
+                                .param("sortBy", "createdAt")
+                                .param("sortDirection", "DESCENDING")
+                                .with(user(loginUser(me))))
                 .andExpect(status().isBadRequest());
 
-        mockMvc.perform(get("/api/conversations").param("limit", "101").with(user(loginUser(me))))
+        mockMvc.perform(
+                        get("/api/conversations")
+                                .param("limit", "101")
+                                .param("sortBy", "createdAt")
+                                .param("sortDirection", "DESCENDING")
+                                .with(user(loginUser(me))))
                 .andExpect(status().isBadRequest());
     }
 }

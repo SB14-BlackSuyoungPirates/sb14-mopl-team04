@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -154,6 +155,16 @@ class ContentControllerTest {
             mockMvc.perform(get("/api/contents?" + REQUIRED)).andExpect(status().isOk());
         }
 
+        @ParameterizedTest(name = "sortBy={0}")
+        @ValueSource(strings = {"createdAt", "watcherCount", "rate"})
+        @DisplayName("명세의 정렬 이름 3가지는 모두 받는다")
+        void acceptsSupportedSortBy(String sortBy) throws Exception {
+            mockMvc.perform(
+                            get("/api/contents?limit=10&sortDirection=DESCENDING")
+                                    .param("sortBy", sortBy))
+                    .andExpect(status().isOk());
+        }
+
         @ParameterizedTest(name = "{0}")
         @MethodSource("invalidQueries")
         @DisplayName("잘못된 값이면 400이고 UseCase를 부르지 않는다")
@@ -172,6 +183,12 @@ class ContentControllerTest {
                             "limit이 숫자가 아님", "limit=abc&sortBy=createdAt&sortDirection=DESCENDING"),
                     Arguments.of("sortBy 없음", "limit=10&sortDirection=DESCENDING"),
                     Arguments.of("sortBy가 공백", "limit=10&sortBy= &sortDirection=DESCENDING"),
+                    Arguments.of(
+                            "sortBy가 지원하지 않는 값", "limit=10&sortBy=title&sortDirection=DESCENDING"),
+                    // 엔티티 필드명이 아니라 명세의 이름(rate)만 받는다
+                    Arguments.of(
+                            "sortBy가 엔티티 필드명",
+                            "limit=10&sortBy=averageRating&sortDirection=DESCENDING"),
                     Arguments.of("sortDirection 없음", "limit=10&sortBy=createdAt"),
                     Arguments.of(
                             "sortDirection이 없는 값", "limit=10&sortBy=createdAt&sortDirection=UP"),

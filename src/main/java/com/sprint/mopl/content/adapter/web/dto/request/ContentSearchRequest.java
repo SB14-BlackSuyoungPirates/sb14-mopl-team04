@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,6 +18,6 @@ public record ContentSearchRequest(
         String cursor,
         UUID idAfter,
         @Min(1) @Max(100) int limit,
-        @NotBlank String sortBy,
+        @NotBlank @Pattern(regexp = "createdAt|watcherCount|rate") String sortBy,
         @NotNull SortDirection sortDirection)
         implements CursorRequest {}

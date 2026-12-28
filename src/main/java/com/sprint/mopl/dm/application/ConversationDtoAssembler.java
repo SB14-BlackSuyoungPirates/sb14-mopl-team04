@@ -7,7 +7,14 @@ import com.sprint.mopl.dm.domain.Conversation;
 import com.sprint.mopl.dm.domain.DirectMessage;
 import com.sprint.mopl.user.adapter.web.dto.response.UserSummary;
 import com.sprint.mopl.user.domain.User;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -37,6 +44,60 @@ public class ConversationDtoAssembler {
 
         return new ConversationDto(
                 conversation.getId(), toUserSummary(partner), lastestMessage, hasUnread);
+    }
+
+    List<ConversationDto> toDtos(List<Conversation> conversations, UUID currentUserId) {
+        if (conversations.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> lastMessageIds =
+                conversations.stream()
+                        .map(Conversation::getLastMessageId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+
+        Map<UUID, DirectMessage> lastMessagesById =
+                lastMessageIds.isEmpty()
+                        ? Map.of()
+                        : directMessageJpaRepository.findAllWithUsersByIdIn(lastMessageIds).stream()
+                                .collect(
+                                        Collectors.toMap(
+                                                DirectMessage::getId, Function.identity()));
+
+        List<UUID> conversationIds = conversations.stream().map(Conversation::getId).toList();
+        Set<UUID> unreadConversationIds =
+                new HashSet<>(
+                        directMessageJpaRepository.findUnreadConversationIds(
+                                conversationIds, currentUserId));
+
+        return conversations.stream()
+                .map(conversation -> {
+                    User partner = conversation.getOtherUser(currentUserId);
+                    DirectMessageDto lastestMessage =
+                            resolveLastestMessage(conversation, lastMessagesById);
+                    boolean hasUnread = unreadConversationIds.contains(conversation.getId());
+                    return new ConversationDto(
+                            conversation.getId(),
+                            toUserSummary(partner),
+                            lastestMessage,
+                            hasUnread);
+                })
+                .toList();
+    }
+
+    private DirectMessageDto resolveLastestMessage(
+            Conversation conversation, Map<UUID, DirectMessage> lastMessagesById) {
+        UUID lastMessageId = conversation.getLastMessageId();
+        if (lastMessageId == null) {
+            return null;
+        }
+        DirectMessage message = lastMessagesById.get(lastMessageId);
+        if (message == null || !message.getConversation().getId().equals(conversation.getId())) {
+            return null;
+        }
+        return toDirectMessageDto(message);
     }
 
     private DirectMessageDto toDirectMessageDto(DirectMessage message) {

@@ -9,15 +9,23 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.sprint.mopl.global.exception.MoplException;
+import com.sprint.mopl.notification.adapter.persistence.NotificationJpaRepository;
 import com.sprint.mopl.notification.adapter.persistence.NotificationReceiverJpaRepository;
+import com.sprint.mopl.notification.domain.Notification;
 import com.sprint.mopl.notification.domain.NotificationMessage;
+import com.sprint.mopl.notification.domain.exception.NotificationErrorType;
+import com.sprint.mopl.user.domain.User;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class NotificationCommandServiceTest {
 
@@ -29,8 +37,10 @@ class NotificationCommandServiceTest {
     private final NotificationReceiverJpaRepository receiverRepository =
             mock(NotificationReceiverJpaRepository.class);
     private final NotificationWriter writer = mock(NotificationWriter.class);
+    private final NotificationJpaRepository notificationRepository =
+            mock(NotificationJpaRepository.class);
     private final NotificationCommandService service =
-            new NotificationCommandService(receiverRepository, writer);
+            new NotificationCommandService(receiverRepository, writer, notificationRepository);
 
     @Test
     @DisplayName("본인 행동으로 생긴 알림은 본인에게 보내지 않는다")
@@ -120,6 +130,50 @@ class NotificationCommandServiceTest {
         service.notifySubscribers(playlistId, ACTOR_ID, MESSAGE);
 
         verify(writer).saveNew(List.of(RECEIVER_ID), MESSAGE);
+    }
+
+    @Test
+    @DisplayName("본인 알림을 읽음 처리하면 삭제한다")
+    void readDeletesOwnNotification() {
+        UUID notificationId = UUID.randomUUID();
+        when(notificationRepository.findById(notificationId))
+                .thenReturn(Optional.of(notificationOf(RECEIVER_ID)));
+
+        service.read(RECEIVER_ID, notificationId);
+
+        verify(notificationRepository).deleteOneById(notificationId);
+    }
+
+    @Test
+    @DisplayName("없는 알림을 읽음 처리하면 NOTIFICATION_NOT_FOUND 예외가 난다")
+    void readFailsWhenNotFound() {
+        UUID notificationId = UUID.randomUUID();
+        when(notificationRepository.findById(notificationId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.read(RECEIVER_ID, notificationId))
+                .isInstanceOf(MoplException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorType", NotificationErrorType.NOTIFICATION_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("다른 사용자의 알림은 읽음 처리할 수 없고 삭제되지 않는다")
+    void readFailsForOthersNotification() {
+        UUID notificationId = UUID.randomUUID();
+        when(notificationRepository.findById(notificationId))
+                .thenReturn(Optional.of(notificationOf(RECEIVER_ID)));
+
+        assertThatThrownBy(() -> service.read(ACTOR_ID, notificationId))
+                .isInstanceOf(MoplException.class)
+                .hasFieldOrPropertyWithValue(
+                        "errorType", NotificationErrorType.NOTIFICATION_FORBIDDEN);
+        verify(notificationRepository, never()).deleteOneById(any());
+    }
+
+    private static Notification notificationOf(UUID receiverId) {
+        User receiver = BeanUtils.instantiateClass(User.class);
+        ReflectionTestUtils.setField(receiver, "id", receiverId);
+        return Notification.create(receiver, MESSAGE);
     }
 
     private static DataIntegrityViolationException violation(String sqlState) {

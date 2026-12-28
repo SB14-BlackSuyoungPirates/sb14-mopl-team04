@@ -47,6 +47,6 @@ public class DirectMessageCommandService implements DirectMessageCommandUseCase 
                                                 String.valueOf(directMessageId))));
 
         directMessageJpaRepository.markAsReadUpTo(
-                conversationId, currentUserId, targetMessage.getCreatedAt());
+                conversationId, currentUserId, targetMessage.getCreatedAt(), targetMessage.getId());
     }
 }

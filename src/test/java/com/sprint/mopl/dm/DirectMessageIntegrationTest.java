@@ -412,4 +412,59 @@ class DirectMessageIntegrationTest {
                                 .with(user(loginUser(me))))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    @DisplayName("POST /read — createdAt이 같은 DM이 여러 건이면 기준 메시지 ID 이후 DM은 미읽음으로 남는다")
+    void markAsRead_sameCreatedAtRespectsMessageIdOrder() throws Exception {
+        User me = saveUser("same-time-me@mopl.test", "나");
+        User partner = saveUser("same-time-partner@mopl.test", "상대");
+        ConversationDto room =
+                conversationCommandUseCase.create(
+                        me.getId(), new ConversationCreateRequest(partner.getId()));
+
+        Instant sameTime = Instant.parse("2026-12-27T14:00:00Z");
+        DirectMessage m1 = saveDirectMessage(room.id(), partner, me, "동시1", false, sameTime);
+        DirectMessage m2 = saveDirectMessage(room.id(), partner, me, "동시2", false, sameTime);
+        DirectMessage m3 = saveDirectMessage(room.id(), partner, me, "동시3", false, sameTime);
+
+        List<DirectMessage> ordered =
+                List.of(m1, m2, m3).stream()
+                        .sorted((a, b) -> a.getId().toString().compareTo(b.getId().toString()))
+                        .toList();
+        DirectMessage first = ordered.get(0);
+        DirectMessage second = ordered.get(1);
+        DirectMessage third = ordered.get(2);
+
+        mockMvc.perform(
+                        post(
+                                        "/api/conversations/{conversationId}/direct-messages/{directMessageId}/read",
+                                        room.id(),
+                                        second.getId())
+                                .with(user(loginUser(me))))
+                .andExpect(status().isOk());
+
+        assertThat(directMessageJpaRepository.findById(first.getId()).orElseThrow().isRead())
+                .isTrue();
+        assertThat(directMessageJpaRepository.findById(second.getId()).orElseThrow().isRead())
+                .isTrue();
+        assertThat(directMessageJpaRepository.findById(third.getId()).orElseThrow().isRead())
+                .isFalse();
+        mockMvc.perform(get("/api/conversations/{id}", room.id()).with(user(loginUser(me))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasUnread").value(true));
+
+        mockMvc.perform(
+                        post(
+                                        "/api/conversations/{conversationId}/direct-messages/{directMessageId}/read",
+                                        room.id(),
+                                        third.getId())
+                                .with(user(loginUser(me))))
+                .andExpect(status().isOk());
+
+        assertThat(directMessageJpaRepository.findById(third.getId()).orElseThrow().isRead())
+                .isTrue();
+        mockMvc.perform(get("/api/conversations/{id}", room.id()).with(user(loginUser(me))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasUnread").value(false));
+    }
 }

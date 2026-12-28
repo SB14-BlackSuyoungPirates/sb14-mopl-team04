@@ -62,10 +62,12 @@ public interface DirectMessageJpaRepository
             where dm.conversation.id = :conversationId
               and dm.receiver.id = :receiverId
               and dm.read = false
-              and dm.createdAt <= :targetCreatedAt
+              and (dm.createdAt < :targetCreatedAt
+                   or (dm.createdAt = :targetCreatedAt and dm.id <= :targetId))
             """)
     int markAsReadUpTo(
             @Param("conversationId") UUID conversationId,
             @Param("receiverId") UUID receiverId,
-            @Param("targetCreatedAt") Instant targetCreatedAt);
+            @Param("targetCreatedAt") Instant targetCreatedAt,
+            @Param("targetId") UUID targetId);
 }

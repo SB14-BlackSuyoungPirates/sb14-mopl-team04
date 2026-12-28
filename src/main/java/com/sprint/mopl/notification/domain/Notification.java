@@ -12,6 +12,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -42,4 +43,14 @@ public class Notification extends BaseEntity {
 
     @Column(name = "event_id", length = 100)
     private String eventId;
+
+    public static Notification create(User receiver, NotificationMessage message) {
+        Notification notification = new Notification();
+        notification.receiver = Objects.requireNonNull(receiver, "알림 수신자가 없습니다");
+        notification.title = message.title();
+        notification.content = message.content();
+        notification.level = message.level();
+        notification.eventId = message.eventId();
+        return notification;
+    }
 }

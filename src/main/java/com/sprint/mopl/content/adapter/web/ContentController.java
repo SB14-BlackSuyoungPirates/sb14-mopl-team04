@@ -1,8 +1,10 @@
 package com.sprint.mopl.content.adapter.web;
 
 import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
+import com.sprint.mopl.content.adapter.web.dto.request.ContentSearchRequest;
 import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
 import com.sprint.mopl.content.application.provided.ContentUseCase;
+import com.sprint.mopl.global.dto.CursorResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -55,5 +57,19 @@ public class ContentController {
     public ContentDto find(@PathVariable UUID contentId) {
 
         return contentUseCase.find(contentId);
+    }
+
+    @GetMapping
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(summary = "콘텐츠 목록 조회 (커서 페이지네이션)")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "성공"),
+        @ApiResponse(responseCode = "400", description = "잘못된 요청"),
+        @ApiResponse(responseCode = "401", description = "인증 오류"),
+        @ApiResponse(responseCode = "500", description = "서버 오류")
+    })
+    public CursorResponse<ContentDto> findAll(@Valid ContentSearchRequest request) {
+
+        return contentUseCase.findAll(request);
     }
 }

@@ -11,12 +11,15 @@ import static org.springframework.transaction.support.TransactionSynchronization
 
 import com.sprint.mopl.content.adapter.persistence.ContentRepository;
 import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
+import com.sprint.mopl.content.adapter.web.dto.request.ContentSearchRequest;
 import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
 import com.sprint.mopl.content.application.required.ThumbnailStorage;
 import com.sprint.mopl.content.domain.Content;
 import com.sprint.mopl.content.domain.ContentSource;
+import com.sprint.mopl.global.dto.CursorResponse;
 import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.type.ContentType;
+import com.sprint.mopl.global.type.SortDirection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -264,6 +267,73 @@ class ContentServiceTest {
             assertThatThrownBy(() -> contentService.find(id)).isInstanceOf(MoplException.class);
 
             then(contentRepository).should(never()).findById(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("콘텐츠 목록 조회")
+    class FindAll {
+
+        // 저장소는 다음 페이지가 있는지 알 수 있도록 limit보다 1개 더 가져온다
+        @Test
+        @DisplayName("저장소가 limit보다 1개 더 주면 limit개만 돌려주고 hasNext는 true다")
+        void trimsExtraItemAndReportsNext() {
+            ContentSearchRequest request = requestWithLimit(2);
+            given(contentRepository.search(request))
+                    .willReturn(List.of(contentOf("셋째"), contentOf("둘째"), contentOf("첫째")));
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.data()).extracting(ContentDto::title).containsExactly("셋째", "둘째");
+            assertThat(result.hasNext()).isTrue();
+        }
+
+        @Test
+        @DisplayName("저장소가 limit개 이하를 주면 전부 돌려주고 hasNext는 false다")
+        void returnsAllWhenNoMore() {
+            ContentSearchRequest request = requestWithLimit(2);
+            given(contentRepository.search(request))
+                    .willReturn(List.of(contentOf("둘째"), contentOf("첫째")));
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.data()).extracting(ContentDto::title).containsExactly("둘째", "첫째");
+            assertThat(result.hasNext()).isFalse();
+        }
+
+        @Test
+        @DisplayName("결과가 없으면 빈 목록과 hasNext false를 돌려준다")
+        void returnsEmpty() {
+            ContentSearchRequest request = requestWithLimit(2);
+            given(contentRepository.search(request)).willReturn(List.of());
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.data()).isEmpty();
+            assertThat(result.hasNext()).isFalse();
+        }
+
+        @Test
+        @DisplayName("totalCount는 저장소가 센 전체 개수이고, 요청한 정렬 정보를 그대로 돌려준다")
+        void returnsTotalCountAndSortInfo() {
+            ContentSearchRequest request = requestWithLimit(2);
+            given(contentRepository.search(request)).willReturn(List.of(contentOf("첫째")));
+            given(contentRepository.searchContent(request)).willReturn(42L);
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.totalCount()).isEqualTo(42L);
+            assertThat(result.sortBy()).isEqualTo("createdAt");
+            assertThat(result.sortDirection()).isEqualTo(SortDirection.DESCENDING);
+        }
+
+        private ContentSearchRequest requestWithLimit(int limit) {
+            return new ContentSearchRequest(
+                    null, null, null, null, null, limit, "createdAt", SortDirection.DESCENDING);
+        }
+
+        private Content contentOf(String title) {
+            return Content.createManual(ContentType.movie, title, "설명", UPLOADED_URL, Set.of("SF"));
         }
     }
 

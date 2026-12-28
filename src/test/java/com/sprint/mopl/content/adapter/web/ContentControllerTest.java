@@ -13,14 +13,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
+import com.sprint.mopl.content.adapter.web.dto.request.ContentSearchRequest;
 import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
 import com.sprint.mopl.content.application.provided.ContentUseCase;
 import com.sprint.mopl.content.domain.exception.ContentErrorType;
 import com.sprint.mopl.global.config.SecurityConfig;
+import com.sprint.mopl.global.dto.CursorResponse;
 import com.sprint.mopl.global.exception.GlobalExceptionHandler;
 import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.exception.SecurityErrorResponder;
 import com.sprint.mopl.global.type.ContentType;
+import com.sprint.mopl.global.type.SortDirection;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
@@ -57,6 +60,125 @@ class ContentControllerTest {
     @Autowired private MockMvc mockMvc;
 
     @MockitoBean private ContentUseCase contentUseCase;
+
+    @Nested
+    @DisplayName("GET /api/contents — 목록 조회")
+    class FindAll {
+
+        private static final String REQUIRED = "limit=10&sortBy=createdAt&sortDirection=DESCENDING";
+
+        @Test
+        @DisplayName("UseCase가 준 목록을 커서 응답 형식 그대로 200으로 응답한다")
+        void returnsCursorResponse() throws Exception {
+            UUID id = UUID.randomUUID();
+            given(contentUseCase.findAll(any()))
+                    .willReturn(
+                            new CursorResponse<>(
+                                    List.of(
+                                            new ContentDto(
+                                                    id,
+                                                    ContentType.movie,
+                                                    "인셉션",
+                                                    "꿈속의 꿈",
+                                                    "https://cdn.example.com/contents/poster.png",
+                                                    List.of("SF"),
+                                                    4.5,
+                                                    10,
+                                                    3L)),
+                                    null,
+                                    null,
+                                    true,
+                                    5,
+                                    "createdAt",
+                                    SortDirection.DESCENDING));
+
+            mockMvc.perform(get("/api/contents?" + REQUIRED))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[0].id").value(id.toString()))
+                    .andExpect(jsonPath("$.data[0].title").value("인셉션"))
+                    .andExpect(jsonPath("$.hasNext").value(true))
+                    .andExpect(jsonPath("$.totalCount").value(5))
+                    .andExpect(jsonPath("$.sortBy").value("createdAt"))
+                    .andExpect(jsonPath("$.sortDirection").value("DESCENDING"));
+        }
+
+        @Test
+        @DisplayName("쿼리 파라미터 8개를 요청 DTO에 담아 UseCase에 넘긴다")
+        void bindsQueryParameters() throws Exception {
+            UUID idAfter = UUID.randomUUID();
+
+            mockMvc.perform(
+                            get("/api/contents")
+                                    .param("typeEqual", "movie")
+                                    .param("keywordLike", "인셉")
+                                    .param("tagsIn", "SF", "스릴러")
+                                    .param("cursor", "2026-12-01T00:00:00Z")
+                                    .param("idAfter", idAfter.toString())
+                                    .param("limit", "20")
+                                    .param("sortBy", "rate")
+                                    .param("sortDirection", "ASCENDING"))
+                    .andExpect(status().isOk());
+
+            ArgumentCaptor<ContentSearchRequest> captor =
+                    ArgumentCaptor.forClass(ContentSearchRequest.class);
+            then(contentUseCase).should().findAll(captor.capture());
+            ContentSearchRequest request = captor.getValue();
+            assertThat(request.typeEqual()).isEqualTo(ContentType.movie);
+            assertThat(request.keywordLike()).isEqualTo("인셉");
+            assertThat(request.tagsIn()).containsExactly("SF", "스릴러");
+            assertThat(request.cursor()).isEqualTo("2026-12-01T00:00:00Z");
+            assertThat(request.idAfter()).isEqualTo(idAfter);
+            assertThat(request.limit()).isEqualTo(20);
+            assertThat(request.sortBy()).isEqualTo("rate");
+            assertThat(request.sortDirection()).isEqualTo(SortDirection.ASCENDING);
+        }
+
+        @Test
+        @DisplayName("필터와 커서 없이 필수 값만 보내도 된다")
+        void allowsOnlyRequiredParameters() throws Exception {
+            mockMvc.perform(get("/api/contents?" + REQUIRED)).andExpect(status().isOk());
+
+            ArgumentCaptor<ContentSearchRequest> captor =
+                    ArgumentCaptor.forClass(ContentSearchRequest.class);
+            then(contentUseCase).should().findAll(captor.capture());
+            assertThat(captor.getValue().typeEqual()).isNull();
+            assertThat(captor.getValue().keywordLike()).isNull();
+            assertThat(captor.getValue().cursor()).isNull();
+            assertThat(captor.getValue().idAfter()).isNull();
+        }
+
+        @Test
+        @WithAnonymousUser
+        @DisplayName("로그인하지 않아도 조회할 수 있다")
+        void allowsAnonymous() throws Exception {
+            mockMvc.perform(get("/api/contents?" + REQUIRED)).andExpect(status().isOk());
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("invalidQueries")
+        @DisplayName("잘못된 값이면 400이고 UseCase를 부르지 않는다")
+        void rejectsInvalidQuery(String reason, String query) throws Exception {
+            mockMvc.perform(get("/api/contents?" + query)).andExpect(status().isBadRequest());
+
+            then(contentUseCase).should(never()).findAll(any());
+        }
+
+        static Stream<Arguments> invalidQueries() {
+            return Stream.of(
+                    Arguments.of("limit이 0", "limit=0&sortBy=createdAt&sortDirection=DESCENDING"),
+                    Arguments.of(
+                            "limit이 100 초과", "limit=101&sortBy=createdAt&sortDirection=DESCENDING"),
+                    Arguments.of(
+                            "limit이 숫자가 아님", "limit=abc&sortBy=createdAt&sortDirection=DESCENDING"),
+                    Arguments.of("sortBy 없음", "limit=10&sortDirection=DESCENDING"),
+                    Arguments.of("sortBy가 공백", "limit=10&sortBy= &sortDirection=DESCENDING"),
+                    Arguments.of("sortDirection 없음", "limit=10&sortBy=createdAt"),
+                    Arguments.of(
+                            "sortDirection이 없는 값", "limit=10&sortBy=createdAt&sortDirection=UP"),
+                    Arguments.of("typeEqual이 없는 값", REQUIRED + "&typeEqual=book"),
+                    Arguments.of("idAfter가 UUID가 아님", REQUIRED + "&idAfter=not-a-uuid"));
+        }
+    }
 
     @Nested
     @DisplayName("POST /api/contents — 정상 요청")

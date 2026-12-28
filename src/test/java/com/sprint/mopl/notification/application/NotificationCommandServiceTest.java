@@ -1,5 +1,6 @@
 package com.sprint.mopl.notification.application;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.sprint.mopl.notification.adapter.persistence.NotificationReceiverJpaRepository;
 import com.sprint.mopl.notification.domain.NotificationMessage;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -41,13 +43,39 @@ class NotificationCommandServiceTest {
     @Test
     @DisplayName("동시에 저장되어 유니크 제약에 걸리면 한 번 다시 시도한다")
     void retriesOnceOnConflict() {
-        when(writer.saveNew(any(), any()))
-                .thenThrow(new DataIntegrityViolationException("duplicate"))
-                .thenReturn(0);
+        when(writer.saveNew(any(), any())).thenThrow(violation("23505")).thenReturn(0);
 
         service.notifyUser(RECEIVER_ID, ACTOR_ID, MESSAGE);
 
         verify(writer, times(2)).saveNew(List.of(RECEIVER_ID), MESSAGE);
+    }
+
+    @Test
+    @DisplayName("외래 키 위반처럼 다시 해도 실패할 오류는 재시도하지 않는다")
+    void doesNotRetryOtherViolations() {
+        when(writer.saveNew(any(), any())).thenThrow(violation("23503"));
+
+        assertThatThrownBy(() -> service.notifyUser(RECEIVER_ID, ACTOR_ID, MESSAGE))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        verify(writer, times(1)).saveNew(any(), any());
+    }
+
+    @Test
+    @DisplayName("묶음에 저장할 수 없는 수신자가 있어도 나머지 수신자는 알림을 받는다")
+    void savesOthersWhenOneReceiverIsInvalid() {
+        UUID deletedUser = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        List<UUID> page = List.of(RECEIVER_ID, deletedUser, other);
+        when(receiverRepository.findFollowerIds(eq(ACTOR_ID), eq(FIRST_CURSOR), any()))
+                .thenReturn(page);
+        when(writer.saveNew(page, MESSAGE)).thenThrow(violation("23503"));
+        when(writer.saveNew(List.of(deletedUser), MESSAGE)).thenThrow(violation("23503"));
+
+        service.notifyFollowers(ACTOR_ID, MESSAGE);
+
+        verify(writer).saveNew(List.of(RECEIVER_ID), MESSAGE);
+        verify(writer).saveNew(List.of(other), MESSAGE);
     }
 
     @Test
@@ -92,6 +120,10 @@ class NotificationCommandServiceTest {
         service.notifySubscribers(playlistId, ACTOR_ID, MESSAGE);
 
         verify(writer).saveNew(List.of(RECEIVER_ID), MESSAGE);
+    }
+
+    private static DataIntegrityViolationException violation(String sqlState) {
+        return new DataIntegrityViolationException("제약 위반", new SQLException("제약 위반", sqlState));
     }
 
     private static List<UUID> randomIds(int size) {

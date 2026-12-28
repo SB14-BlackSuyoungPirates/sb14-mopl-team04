@@ -2,6 +2,8 @@ package com.sprint.mopl.dm.adapter.persistence;
 
 import com.sprint.mopl.dm.domain.DirectMessage;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -23,6 +25,28 @@ public interface DirectMessageJpaRepository
             """)
     Optional<DirectMessage> findWithUsersByIdAndConversationId(
             @Param("id") UUID id, @Param("conversationId") UUID conversationId);
+
+    @Query(
+            """
+            select dm
+            from DirectMessage dm
+            join fetch dm.sender
+            join fetch dm.receiver
+            where dm.id in :ids
+            """)
+    List<DirectMessage> findAllWithUsersByIdIn(@Param("ids") Collection<UUID> ids);
+
+    @Query(
+            """
+            select distinct dm.conversation.id
+            from DirectMessage dm
+            where dm.conversation.id in :conversationIds
+              and dm.receiver.id = :receiverId
+              and dm.read = false
+            """)
+    List<UUID> findUnreadConversationIds(
+            @Param("conversationIds") Collection<UUID> conversationIds,
+            @Param("receiverId") UUID receiverId);
 
     boolean existsByConversationIdAndReceiverIdAndReadFalse(UUID conversationId, UUID receiverId);
 

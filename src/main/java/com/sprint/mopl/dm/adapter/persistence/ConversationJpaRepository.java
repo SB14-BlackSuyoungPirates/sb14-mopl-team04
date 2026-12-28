@@ -7,7 +7,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface ConversationJpaRepository extends JpaRepository<Conversation, UUID> {
+public interface ConversationJpaRepository
+        extends JpaRepository<Conversation, UUID>, ConversationQuerydslRepository {
     @Query(
             """
              select c

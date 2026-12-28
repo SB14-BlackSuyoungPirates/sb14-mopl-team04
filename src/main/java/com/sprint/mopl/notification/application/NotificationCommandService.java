@@ -33,7 +33,7 @@ public class NotificationCommandService implements NotificationCommandUseCase {
 
     private final NotificationReceiverJpaRepository receiverJpaRepository;
     private final NotificationWriter notificationWriter;
-    private final NotificationJpaRepository notificationJpaRepository; // 추가
+    private final NotificationJpaRepository notificationJpaRepository;
 
     @Override
     public void notifyUser(UUID receiverId, NotificationMessage message) {

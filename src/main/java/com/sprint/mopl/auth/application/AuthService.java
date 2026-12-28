@@ -1,19 +1,22 @@
 package com.sprint.mopl.auth.application;
 
+import com.sprint.mopl.auth.application.provided.AuthTokenUseCase;
 import com.sprint.mopl.auth.application.provided.AuthTokens;
 import com.sprint.mopl.auth.application.provided.AuthUseCase;
 import com.sprint.mopl.auth.application.required.TokenProvider;
 import com.sprint.mopl.auth.domain.exception.AuthErrorType;
 import com.sprint.mopl.global.exception.MoplException;
+import com.sprint.mopl.global.security.LoginUser;
 import com.sprint.mopl.user.application.provided.UserUseCase;
 import com.sprint.mopl.user.domain.User;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 @Service
 @RequiredArgsConstructor
-public class AuthService implements AuthUseCase {
+public class AuthService implements AuthUseCase, AuthTokenUseCase {
 
     private final UserUseCase userUseCase;
     private final TokenProvider tokenProvider;
@@ -39,5 +42,10 @@ public class AuthService implements AuthUseCase {
                         user.getId(), user.getEmail(), user.getRole(), sessionId);
         return new AuthTokens(
                 user, accessToken, refreshToken, tokenProvider.refreshTokenExpiration());
+    }
+
+    @Override
+    public Optional<LoginUser> authenticateAccessToken(String accessToken) {
+        throw new UnsupportedOperationException();
     }
 }

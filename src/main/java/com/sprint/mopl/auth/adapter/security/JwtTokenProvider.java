@@ -4,10 +4,14 @@ import com.sprint.mopl.auth.application.required.TokenProvider;
 import com.sprint.mopl.auth.application.required.VerifiedToken;
 import com.sprint.mopl.global.type.Role;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
 import javax.crypto.SecretKey;
@@ -67,11 +71,40 @@ public class JwtTokenProvider implements TokenProvider {
             UUID sessionId,
             String type,
             Duration expiration) {
-        throw new UnsupportedOperationException();
+        Instant now = clock.instant();
+        return Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .subject(userId.toString())
+                .claim(CLAIM_EMAIL, email)
+                .claim(CLAIM_ROLE, role.name())
+                .claim(CLAIM_SID, sessionId.toString())
+                .claim(CLAIM_TYPE, type)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plus(expiration)))
+                .signWith(secretKey, Jwts.SIG.HS256)
+                .compact();
     }
 
     private Optional<VerifiedToken> parse(String token, String expectedType) {
-        throw new UnsupportedOperationException();
+        if (token == null || token.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            Claims claims =
+                    Jwts.parser()
+                            .verifyWith(secretKey)
+                            .clock(() -> Date.from(clock.instant()))
+                            .build()
+                            .parseSignedClaims(token)
+                            .getPayload();
+            String tokenType = claims.get(CLAIM_TYPE, String.class);
+            if (claims.getExpiration() == null || !expectedType.equals(tokenType)) {
+                return Optional.empty();
+            }
+            return toVerifiedToken(claims);
+        } catch (JwtException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     private Optional<VerifiedToken> toVerifiedToken(Claims claims) {

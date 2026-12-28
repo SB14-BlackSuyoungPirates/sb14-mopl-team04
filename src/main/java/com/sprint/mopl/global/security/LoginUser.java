@@ -26,6 +26,6 @@ public record LoginUser(UUID id, String email, Role role, UUID sessionId) implem
 
     @Override
     public String getUsername() {
-        return email;
+        return id.toString();
     }
 }

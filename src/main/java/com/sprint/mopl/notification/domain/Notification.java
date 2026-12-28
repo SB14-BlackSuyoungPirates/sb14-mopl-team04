@@ -13,6 +13,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.util.Objects;
+import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -52,5 +53,9 @@ public class Notification extends BaseEntity {
         notification.level = message.level();
         notification.eventId = message.eventId();
         return notification;
+    }
+
+    public boolean isReceivedBy(UUID userId) {
+        return receiver.getId().equals(userId);
     }
 }

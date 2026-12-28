@@ -1,10 +1,15 @@
 package com.sprint.mopl.notification.application;
 
+import com.sprint.mopl.global.exception.MoplException;
+import com.sprint.mopl.notification.adapter.persistence.NotificationJpaRepository;
 import com.sprint.mopl.notification.adapter.persistence.NotificationReceiverJpaRepository;
 import com.sprint.mopl.notification.application.provided.command.NotificationCommandUseCase;
+import com.sprint.mopl.notification.domain.Notification;
 import com.sprint.mopl.notification.domain.NotificationMessage;
+import com.sprint.mopl.notification.domain.exception.NotificationErrorType;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
@@ -13,8 +18,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-// 여기에 @Transactional을 붙이지 않음 — 수만 명 분을 한 트랜잭션으로 묶으면 커넥션을 오래 잡고, 한 번 실패에 전부 롤백됨
+// 클래스에 @Transactional을 붙이지 않음 — 수만 명 분을 한 트랜잭션으로 묶으면 커넥션을 오래 잡고, 한 번 실패에 전부 롤백됨
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -27,6 +33,7 @@ public class NotificationCommandService implements NotificationCommandUseCase {
 
     private final NotificationReceiverJpaRepository receiverJpaRepository;
     private final NotificationWriter notificationWriter;
+    private final NotificationJpaRepository notificationJpaRepository; // 추가
 
     @Override
     public void notifyUser(UUID receiverId, NotificationMessage message) {
@@ -58,6 +65,22 @@ public class NotificationCommandService implements NotificationCommandUseCase {
                 lastId -> receiverJpaRepository.findSubscriberIds(playlistId, lastId, page),
                 actorId,
                 message);
+    }
+
+    @Override
+    @Transactional
+    public void read(UUID userId, UUID notificationId) {
+        Map<String, String> details = Map.of("notificationId", notificationId.toString());
+        Notification notification =
+                notificationJpaRepository
+                        .findById(notificationId)
+                        .orElseThrow(() ->
+                                new MoplException(
+                                        NotificationErrorType.NOTIFICATION_NOT_FOUND, details));
+        if (!notification.isReceivedBy(userId)) {
+            throw new MoplException(NotificationErrorType.NOTIFICATION_FORBIDDEN, details);
+        }
+        notificationJpaRepository.deleteOneById(notificationId);
     }
 
     private void notifyAll(

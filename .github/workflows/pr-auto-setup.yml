@@ -1,15 +1,15 @@
 name: "[PR] 담당자·라벨·이슈연결·마일스톤 설정"
 
-# PR이 열리거나 고쳐지면
-# 1) 담당자를 작성자로 지정 (열릴 때)
+# PR이 열리거나 고쳐지거나(충돌 해결 후 push 포함) 상태가 바뀌면
+# 1) 담당자를 작성자로 지정 (열릴 때, 또는 충돌로 건너뛰어 비어 있을 때)
 # 2) 제목의 타입(feat:·feat(user):·[Feat] 등)에 맞는 라벨을 붙임 — 타입을 바꾸면 타입 라벨만 교체, 다른 라벨은 그대로
 # 3) 본문에 이슈 연결(Closes #번호)이 없으면 브랜치 이름의 이슈 번호로 넣어 줌 (main으로 가는 PR은 제외)
-# 4) 마일스톤이 비어 있으면 연결 이슈 마일스톤을 복사하거나 기본 마일스톤을 자동 지정 (열릴 때)
+# 4) 마일스톤이 비어 있으면 연결 이슈 마일스톤을 복사하거나 기본 마일스톤을 자동 지정 (열릴 때, 또는 충돌로 건너뛰어 비어 있을 때)
 # 이슈 마감일은 issue-auto-setup.yml이 이슈가 닫힐 때 처리함
 
 on:
   pull_request:
-    types: [opened, edited, ready_for_review]
+    types: [opened, edited, reopened, ready_for_review, synchronize]
 
 permissions: {}
 
@@ -26,15 +26,21 @@ jobs:
       pull-requests: write
     steps:
       - name: 담당자를 작성자로 지정
-        if: github.event.action == 'opened'
+        if: ${{ github.event.action == 'opened' || ((github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review') && github.event.pull_request.assignee == null) }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+            });
+            if (pr.assignees && pr.assignees.length > 0) return;
             await github.rest.issues.addAssignees({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
-              assignees: [context.payload.pull_request.user.login],
+              assignees: [pr.user.login],
             });
 
       - name: 제목의 타입으로 라벨 자동 설정(교체)
@@ -138,14 +144,14 @@ jobs:
             console.log(`PR 본문에 "Closes #${issueNumber}"을 넣었습니다.`);
 
       - name: 마일스톤 스크립트 체크아웃
-        if: ${{ !cancelled() && github.event.action == 'opened' }}
+        if: ${{ !cancelled() && (github.event.action == 'opened' || ((github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review') && github.event.pull_request.milestone == null)) }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github
           persist-credentials: false
 
       - name: PR 마일스톤 자동 설정 (연결 이슈 복사 또는 기본 마일스톤)
-        if: ${{ !cancelled() && github.event.action == 'opened' }}
+        if: ${{ !cancelled() && (github.event.action == 'opened' || ((github.event.action == 'synchronize' || github.event.action == 'reopened' || github.event.action == 'ready_for_review') && github.event.pull_request.milestone == null)) }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           DEFAULT_MILESTONE: ${{ vars.DEFAULT_MILESTONE }}

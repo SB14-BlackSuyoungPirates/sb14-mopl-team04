@@ -2,11 +2,15 @@ name: "[PR] 제목 변환"
 
 on:
   pull_request:
-    types: [opened, edited, reopened, ready_for_review]
+    types: [opened, edited, reopened, ready_for_review, synchronize]
 
 permissions:
   pull-requests: write
   issues: read
+
+concurrency:
+  group: pr-title-convert-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
   convert-title:

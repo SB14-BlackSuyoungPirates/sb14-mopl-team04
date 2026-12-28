@@ -3,6 +3,7 @@ package com.sprint.mopl.notification.application;
 import com.sprint.mopl.notification.adapter.persistence.NotificationReceiverJpaRepository;
 import com.sprint.mopl.notification.application.provided.command.NotificationCommandUseCase;
 import com.sprint.mopl.notification.domain.NotificationMessage;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
@@ -21,6 +22,7 @@ public class NotificationCommandService implements NotificationCommandUseCase {
 
     static final int PAGE_SIZE = 500;
 
+    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505"; // PostgreSQL 유니크 제약 위반
     private static final UUID FIRST_CURSOR = new UUID(0L, 0L); // 가장 작은 UUID부터 시작
 
     private final NotificationReceiverJpaRepository receiverJpaRepository;
@@ -62,7 +64,7 @@ public class NotificationCommandService implements NotificationCommandUseCase {
             Function<UUID, List<UUID>> pageReader, UUID actorId, NotificationMessage message) {
         UUID lastId = FIRST_CURSOR;
         int saved = 0;
-        int failedPages = 0;
+        int failed = 0;
         List<UUID> receiverIds;
         do {
             receiverIds = pageReader.apply(lastId);
@@ -71,19 +73,51 @@ public class NotificationCommandService implements NotificationCommandUseCase {
             }
             lastId = receiverIds.getLast();
             List<UUID> targets = receiverIds.stream().filter(id -> !id.equals(actorId)).toList();
-            try {
-                saved += save(targets, message);
-            } catch (RuntimeException e) {
-                // 한 묶음이 실패해도 나머지 수신자는 알림을 받아야 하므로 계속 진행
-                failedPages++;
-                log.error("[NOTIFICATION] 묶음 저장 실패: eventId={}", message.eventId(), e);
-            }
+            SaveResult result = savePage(targets, message);
+            saved += result.saved();
+            failed += result.failed();
         } while (receiverIds.size() == PAGE_SIZE);
         log.info(
-                "[NOTIFICATION] 대량 알림 저장: eventId={}, 저장={}건, 실패={}묶음",
+                "[NOTIFICATION] 대량 알림 저장: eventId={}, 저장={}건, 실패={}명",
                 message.eventId(),
                 saved,
-                failedPages);
+                failed);
+    }
+
+    // 한 묶음이 실패해도 나머지 수신자는 알림을 받아야 하므로 예외를 밖으로 던지지 않음
+    private SaveResult savePage(List<UUID> receiverIds, NotificationMessage message) {
+        try {
+            return new SaveResult(save(receiverIds, message), 0);
+        } catch (DataIntegrityViolationException e) {
+            // 수신자 한 명의 문제(예: 그 사이 삭제된 사용자)로 묶음 전체가 롤백된 것이므로 한 명씩 다시 저장
+            log.warn(
+                    "[NOTIFICATION] 묶음 저장 실패, 한 명씩 다시 저장: eventId={}, 원인={}",
+                    message.eventId(),
+                    e.getMessage());
+            return saveOneByOne(receiverIds, message);
+        } catch (RuntimeException e) {
+            // DB 연결 실패 같은 오류는 한 명씩 해도 똑같이 실패하므로 나누지 않음
+            log.error("[NOTIFICATION] 묶음 저장 실패: eventId={}", message.eventId(), e);
+            return new SaveResult(0, receiverIds.size());
+        }
+    }
+
+    private SaveResult saveOneByOne(List<UUID> receiverIds, NotificationMessage message) {
+        int saved = 0;
+        int failed = 0;
+        for (UUID receiverId : receiverIds) {
+            try {
+                saved += save(List.of(receiverId), message);
+            } catch (RuntimeException e) {
+                failed++;
+                log.error(
+                        "[NOTIFICATION] 알림 저장 실패: eventId={}, receiverId={}",
+                        message.eventId(),
+                        receiverId,
+                        e);
+            }
+        }
+        return new SaveResult(saved, failed);
     }
 
     // 중복 확인과 저장 사이에 다른 서버가 같은 알림을 먼저 저장하면 유니크 제약에 걸림
@@ -92,7 +126,22 @@ public class NotificationCommandService implements NotificationCommandUseCase {
         try {
             return notificationWriter.saveNew(receiverIds, message);
         } catch (DataIntegrityViolationException e) {
+            if (!isUniqueViolation(e)) {
+                throw e; // 외래 키 위반 등은 다시 해도 같은 이유로 실패함
+            }
             return notificationWriter.saveNew(receiverIds, message);
         }
     }
+
+    private static boolean isUniqueViolation(Throwable e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql
+                    && UNIQUE_VIOLATION_SQL_STATE.equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private record SaveResult(int saved, int failed) {}
 }

@@ -3,7 +3,11 @@ package com.sprint.mopl.auth.application;
 import com.sprint.mopl.auth.application.provided.AuthTokens;
 import com.sprint.mopl.auth.application.provided.AuthUseCase;
 import com.sprint.mopl.auth.application.required.TokenProvider;
+import com.sprint.mopl.auth.domain.exception.AuthErrorType;
+import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.user.application.provided.UserUseCase;
+import com.sprint.mopl.user.domain.User;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -16,6 +20,24 @@ public class AuthService implements AuthUseCase {
 
     @Override
     public AuthTokens signIn(String email, String password) {
-        throw new UnsupportedOperationException();
+        User user =
+                userUseCase
+                        .findByEmail(email)
+                        .filter(found -> userUseCase.matchesPassword(found, password))
+                        .orElseThrow(() -> new MoplException(AuthErrorType.INVALID_CREDENTIALS));
+
+        if (user.isLocked()) {
+            throw new MoplException(AuthErrorType.ACCOUNT_LOCKED);
+        }
+
+        UUID sessionId = UUID.randomUUID();
+        String accessToken =
+                tokenProvider.generateAccessToken(
+                        user.getId(), user.getEmail(), user.getRole(), sessionId);
+        String refreshToken =
+                tokenProvider.generateRefreshToken(
+                        user.getId(), user.getEmail(), user.getRole(), sessionId);
+        return new AuthTokens(
+                user, accessToken, refreshToken, tokenProvider.refreshTokenExpiration());
     }
 }

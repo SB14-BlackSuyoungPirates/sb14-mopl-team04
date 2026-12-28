@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.sprint.mopl.global.config.SecurityConfig;
 import com.sprint.mopl.global.exception.GlobalExceptionHandler;
+import com.sprint.mopl.global.exception.SecurityErrorResponder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,7 +19,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(SpaForwardController.class)
-@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@Import({SecurityConfig.class, SecurityErrorResponder.class, GlobalExceptionHandler.class})
 class SpaForwardControllerTest {
 
     @Autowired private MockMvc mockMvc;

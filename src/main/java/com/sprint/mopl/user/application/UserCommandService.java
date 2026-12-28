@@ -1,12 +1,14 @@
 package com.sprint.mopl.user.application;
 
 import com.sprint.mopl.global.exception.MoplException;
+import com.sprint.mopl.global.exception.errortype.CommonErrorType;
 import com.sprint.mopl.user.adapter.persistence.UserJpaRepository;
 import com.sprint.mopl.user.application.provided.command.CreateUserCommand;
 import com.sprint.mopl.user.application.provided.command.UserCommandUseCase;
 import com.sprint.mopl.user.application.required.PasswordHasher;
 import com.sprint.mopl.user.domain.User;
 import com.sprint.mopl.user.domain.exception.UserErrorType;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -50,6 +52,9 @@ public class UserCommandService implements UserCommandUseCase {
     @Override
     public User createSocialUser(String email, String name, String profileImageUrl) {
         String normalizedEmail = User.normalizeEmail(email);
+        if (normalizedEmail == null || normalizedEmail.isBlank()) {
+            throw new MoplException(CommonErrorType.INVALID_REQUEST, Map.of("email", "이메일은 필수입니다"));
+        }
         if (userJpaRepository.existsByEmail(normalizedEmail)) {
             throw new MoplException(UserErrorType.EMAIL_ALREADY_EXISTS);
         }

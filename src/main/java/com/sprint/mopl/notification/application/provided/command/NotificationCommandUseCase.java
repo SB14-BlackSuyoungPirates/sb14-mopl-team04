@@ -16,4 +16,7 @@ public interface NotificationCommandUseCase {
 
     // 플레이리스트 구독자 전체 (행위자 제외)
     void notifySubscribers(UUID playlistId, UUID actorId, NotificationMessage message);
+
+    // 알림 읽음 처리 (읽은 알림은 삭제됨)
+    void read(UUID userId, UUID notificationId);
 }

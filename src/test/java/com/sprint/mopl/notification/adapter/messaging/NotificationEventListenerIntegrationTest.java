@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 import com.sprint.mopl.dm.application.event.DirectMessageSentEvent;
 import com.sprint.mopl.follow.application.event.UserFollowedEvent;
 import com.sprint.mopl.global.type.Role;
+import com.sprint.mopl.notification.application.provided.command.NotificationCommandUseCase;
 import com.sprint.mopl.playlist.application.event.PlaylistContentAddedEvent;
 import com.sprint.mopl.playlist.application.event.PlaylistCreatedEvent;
 import com.sprint.mopl.playlist.application.event.PlaylistSubscribedEvent;
@@ -36,6 +37,7 @@ class NotificationEventListenerIntegrationTest {
     @Autowired private TransactionTemplate transactionTemplate;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private DatabaseCleaner databaseCleaner;
+    @Autowired private NotificationCommandUseCase notificationCommandUseCase;
 
     private UUID woody;
     private UUID buzz;
@@ -85,6 +87,35 @@ class NotificationEventListenerIntegrationTest {
 
         awaitCount(woody, 1);
         assertCountStays(woody, 1);
+    }
+
+    @Test
+    @DisplayName("팔로우 알림을 읽은 뒤 다시 팔로우해도 알림이 또 오지 않는다")
+    void doesNotRecreateReadFollowNotification() {
+        publishInTransaction(new UserFollowedEvent(buzz, "buzz", woody));
+        awaitCount(woody, 1);
+        readAll(woody);
+
+        publishInTransaction(new UserFollowedEvent(buzz, "buzz", woody));
+
+        assertCountStays(woody, 1);
+    }
+
+    @Test
+    @DisplayName("시청 알림을 읽으면 같은 날에는 다시 오지 않고, 다음 날에는 온다")
+    void recreatesReadWatchingNotificationOnlyOnNextDay() {
+        insertFollow(buzz, woody);
+        UUID contentId = UUID.randomUUID();
+        Instant startedAt = Instant.parse("2026-12-28T03:00:00Z"); // 한국 시간 28일 12:00
+        publishInTransaction(watching(contentId, startedAt));
+        awaitCount(buzz, 1);
+        readAll(buzz);
+
+        publishInTransaction(watching(contentId, startedAt.plus(Duration.ofHours(1))));
+        assertCountStays(buzz, 1);
+
+        publishInTransaction(watching(contentId, startedAt.plus(Duration.ofDays(1))));
+        awaitCount(buzz, 2);
     }
 
     @Test
@@ -145,6 +176,19 @@ class NotificationEventListenerIntegrationTest {
                                                 "SELECT count(DISTINCT receiver_id) FROM notifications",
                                                 Long.class))
                                 .isEqualTo(followerCount));
+    }
+
+    private WatchingStartedEvent watching(UUID contentId, Instant startedAt) {
+        return new WatchingStartedEvent(woody, "woody", contentId, "토이 스토리", startedAt);
+    }
+
+    private void readAll(UUID receiverId) {
+        jdbcTemplate
+                .queryForList(
+                        "SELECT id FROM notifications WHERE receiver_id = ?",
+                        UUID.class,
+                        receiverId)
+                .forEach(id -> notificationCommandUseCase.read(receiverId, id));
     }
 
     private void publishInTransaction(Object event) {

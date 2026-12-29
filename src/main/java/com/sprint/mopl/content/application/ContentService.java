@@ -71,11 +71,25 @@ public class ContentService implements ContentUseCase {
             contents = contents.subList(0, request.limit());
         }
 
+        String nextCursor = null;
+        UUID nextIdAfter = null;
+        if (hasNext) {
+            Content last = contents.get(contents.size() - 1);
+            nextCursor = cursorValue(last, request.sortBy());
+            nextIdAfter = last.getId();
+        }
+
         List<ContentDto> data = contents.stream().map(ContentDto::from).toList();
         long totalCount = contentRepository.searchContent(request);
 
         return new CursorResponse<>(
-                data, null, null, hasNext, totalCount, request.sortBy(), request.sortDirection());
+                data,
+                nextCursor,
+                nextIdAfter,
+                hasNext,
+                totalCount,
+                request.sortBy(),
+                request.sortDirection());
     }
 
     private void deleteThumbnailOnRollback(String thumbnail) {
@@ -90,5 +104,14 @@ public class ContentService implements ContentUseCase {
                         }
                     }
                 });
+    }
+
+    private String cursorValue(Content content, String sortBy) {
+        return switch (sortBy) {
+            case "createdAt" -> content.getCreatedAt().toString();
+            case "watcherCount" -> String.valueOf(content.getWatcherCount());
+            case "rate" -> String.valueOf(content.getAverageRating());
+            default -> throw new IllegalArgumentException("지원하지 않는 정렬: " + sortBy);
+        };
     }
 }

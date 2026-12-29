@@ -20,6 +20,7 @@ import com.sprint.mopl.global.dto.CursorResponse;
 import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.type.ContentType;
 import com.sprint.mopl.global.type.SortDirection;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -36,6 +37,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
@@ -327,13 +329,110 @@ class ContentServiceTest {
             assertThat(result.sortDirection()).isEqualTo(SortDirection.DESCENDING);
         }
 
+        // 확인용으로 1개 더 가져온 항목을 책갈피로 쓰면 그 항목이 다음 페이지에서 빠진다
+        @Test
+        @DisplayName("다음 페이지가 있으면 nextIdAfter는 돌려준 목록의 마지막 항목 id다 (잘라낸 항목이 아님)")
+        void usesLastReturnedItemAsNextIdAfter() {
+            ContentSearchRequest request = request(2, "createdAt");
+            UUID lastReturned = UUID.randomUUID();
+            given(contentRepository.search(request))
+                    .willReturn(
+                            List.of(
+                                    contentWith(UUID.randomUUID(), 0, 0.0),
+                                    contentWith(lastReturned, 0, 0.0),
+                                    contentWith(UUID.randomUUID(), 0, 0.0)));
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.nextIdAfter()).isEqualTo(lastReturned);
+        }
+
+        @Test
+        @DisplayName("createdAt 정렬이면 nextCursor는 마지막 항목의 만든 시각이다")
+        void usesCreatedAtAsNextCursor() {
+            ContentSearchRequest request = request(1, "createdAt");
+            Content last = contentWith(UUID.randomUUID(), 0, 0.0);
+            ReflectionTestUtils.setField(last, "createdAt", Instant.parse("2026-12-01T00:00:03Z"));
+            given(contentRepository.search(request))
+                    .willReturn(List.of(last, contentWith(UUID.randomUUID(), 0, 0.0)));
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.nextCursor()).isEqualTo("2026-12-01T00:00:03Z");
+        }
+
+        @Test
+        @DisplayName("watcherCount 정렬이면 nextCursor는 마지막 항목의 시청자 수다")
+        void usesWatcherCountAsNextCursor() {
+            ContentSearchRequest request = request(1, "watcherCount");
+            given(contentRepository.search(request))
+                    .willReturn(
+                            List.of(
+                                    contentWith(UUID.randomUUID(), 120, 0.0),
+                                    contentWith(UUID.randomUUID(), 7, 0.0)));
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.nextCursor()).isEqualTo("120");
+        }
+
+        @Test
+        @DisplayName("rate 정렬이면 nextCursor는 마지막 항목의 평점이다")
+        void usesAverageRatingAsNextCursor() {
+            ContentSearchRequest request = request(1, "rate");
+            given(contentRepository.search(request))
+                    .willReturn(
+                            List.of(
+                                    contentWith(UUID.randomUUID(), 0, 4.5),
+                                    contentWith(UUID.randomUUID(), 0, 1.0)));
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.nextCursor()).isEqualTo("4.5");
+        }
+
+        @Test
+        @DisplayName("다음 페이지가 없으면 nextCursor와 nextIdAfter는 null이다")
+        void returnsNoCursorOnLastPage() {
+            ContentSearchRequest request = request(2, "rate");
+            given(contentRepository.search(request))
+                    .willReturn(List.of(contentWith(UUID.randomUUID(), 0, 4.5)));
+
+            CursorResponse<ContentDto> result = contentService.findAll(request);
+
+            assertThat(result.nextCursor()).isNull();
+            assertThat(result.nextIdAfter()).isNull();
+        }
+
+        private ContentSearchRequest request(int limit, String sortBy) {
+            return new ContentSearchRequest(
+                    null, null, null, null, null, limit, sortBy, SortDirection.DESCENDING);
+        }
+
+        // id·통계는 DB나 다른 도메인이 채우는 값이라 테스트에서는 직접 넣어 준다
+        private Content contentWith(UUID id, long watcherCount, double averageRating) {
+            Content content = contentOf("제목");
+            ReflectionTestUtils.setField(content, "id", id);
+            ReflectionTestUtils.setField(
+                    content, "createdAt", Instant.parse("2026-12-01T00:00:00Z"));
+            ReflectionTestUtils.setField(content, "watcherCount", watcherCount);
+            ReflectionTestUtils.setField(content, "averageRating", averageRating);
+            return content;
+        }
+
         private ContentSearchRequest requestWithLimit(int limit) {
             return new ContentSearchRequest(
                     null, null, null, null, null, limit, "createdAt", SortDirection.DESCENDING);
         }
 
         private Content contentOf(String title) {
-            return Content.createManual(ContentType.movie, title, "설명", UPLOADED_URL, Set.of("SF"));
+            Content content =
+                    Content.createManual(
+                            ContentType.movie, title, "설명", UPLOADED_URL, Set.of("SF"));
+            // 만든 시각은 저장할 때 채워지는 값이라, 저장하지 않은 객체에는 직접 넣어 준다
+            ReflectionTestUtils.setField(
+                    content, "createdAt", Instant.parse("2026-12-01T00:00:00Z"));
+            return content;
         }
     }
 

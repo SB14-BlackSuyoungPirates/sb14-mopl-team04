@@ -1,25 +1,36 @@
 package com.sprint.mopl.content;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.Configuration;
+import com.jayway.jsonpath.DocumentContext;
+import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.Option;
 import com.sprint.mopl.content.application.required.ThumbnailStorage;
 import com.sprint.mopl.support.DatabaseCleaner;
 import com.sprint.mopl.support.IntegrationTest;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 // GET /api/contents — 요청 → 컨트롤러 → 서비스 → QueryDSL → 실제 PostgreSQL까지 확인
 // 등록 API가 ADMIN 전용이라 테스트 데이터는 DB에 직접 넣는다
@@ -430,10 +441,266 @@ class ContentFindAllIntegrationTest {
             mockMvc.perform(get("/api/contents?limit=10&sortBy=title&sortDirection=DESCENDING"))
                     .andExpect(status().isBadRequest());
         }
+    }
+
+    @Nested
+    @DisplayName("다음 페이지 위치(nextCursor, nextIdAfter)")
+    class NextCursor {
+
+        @Test
+        @DisplayName("createdAt 정렬이면 마지막 항목의 만든 시각과 id를 준다")
+        void returnsCreatedAtCursor() throws Exception {
+            insertContent("첫째", BASE.plusSeconds(1));
+            UUID last = insertContent("둘째", BASE.plusSeconds(2));
+            insertContent("셋째", BASE.plusSeconds(3));
+
+            mockMvc.perform(get("/api/contents?limit=2" + LATEST_FIRST))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[*].title", Matchers.contains("셋째", "둘째")))
+                    .andExpect(jsonPath("$.nextCursor").value(BASE.plusSeconds(2).toString()))
+                    .andExpect(jsonPath("$.nextIdAfter").value(last.toString()));
+        }
+
+        @Test
+        @DisplayName("watcherCount 정렬이면 마지막 항목의 시청자 수와 id를 준다")
+        void returnsWatcherCountCursor() throws Exception {
+            insertWithStats("시청자 30", BASE.plusSeconds(1), 30, 0.0);
+            UUID last = insertWithStats("시청자 20", BASE.plusSeconds(2), 20, 0.0);
+            insertWithStats("시청자 10", BASE.plusSeconds(3), 10, 0.0);
+
+            mockMvc.perform(
+                            get(
+                                    "/api/contents?limit=2&sortBy=watcherCount&sortDirection=DESCENDING"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.nextCursor").value("20"))
+                    .andExpect(jsonPath("$.nextIdAfter").value(last.toString()));
+        }
+
+        @Test
+        @DisplayName("rate 정렬이면 마지막 항목의 평점과 id를 준다")
+        void returnsRateCursor() throws Exception {
+            insertWithStats("평점 4.5", BASE.plusSeconds(1), 0, 4.5);
+            UUID last = insertWithStats("평점 3.5", BASE.plusSeconds(2), 0, 3.5);
+            insertWithStats("평점 2.0", BASE.plusSeconds(3), 0, 2.0);
+
+            mockMvc.perform(get("/api/contents?limit=2&sortBy=rate&sortDirection=DESCENDING"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.nextCursor").value("3.5"))
+                    .andExpect(jsonPath("$.nextIdAfter").value(last.toString()));
+        }
+
+        // doesNotExist()는 값이 null이거나 필드가 아예 없을 때 통과한다
+        @Test
+        @DisplayName("마지막 페이지면 다음 위치를 주지 않는다")
+        void returnsNoCursorOnLastPage() throws Exception {
+            insertContent("첫째", BASE.plusSeconds(1));
+            insertContent("둘째", BASE.plusSeconds(2));
+
+            mockMvc.perform(get("/api/contents?limit=2" + LATEST_FIRST))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.hasNext").value(false))
+                    .andExpect(jsonPath("$.nextCursor").doesNotExist())
+                    .andExpect(jsonPath("$.nextIdAfter").doesNotExist());
+        }
+    }
+
+    // 응답의 nextCursor·nextIdAfter를 다음 요청에 그대로 넣어 마지막 페이지까지 넘겨 본다
+    @Nested
+    @DisplayName("페이지 넘기기(cursor, idAfter)")
+    class Paging {
+
+        private static final UUID ID_1 = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        private static final UUID ID_2 = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        private static final UUID ID_3 = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        private static final UUID ID_4 = UUID.fromString("00000000-0000-0000-0000-000000000004");
+        private static final UUID ID_5 = UUID.fromString("00000000-0000-0000-0000-000000000005");
+
+        @Test
+        @DisplayName("최신순으로 2개씩 넘기면 모든 콘텐츠가 순서대로 한 번씩 나온다")
+        void walksAllPagesByCreatedAtDescending() throws Exception {
+            for (int i = 1; i <= 5; i++) {
+                insertContent(i + "번", BASE.plusSeconds(i));
+            }
+
+            List<List<String>> pages = walk("limit=2&sortBy=createdAt&sortDirection=DESCENDING");
+
+            assertThat(pages)
+                    .containsExactly(List.of("5번", "4번"), List.of("3번", "2번"), List.of("1번"));
+        }
+
+        @Test
+        @DisplayName("오래된 순으로 넘겨도 순서대로 한 번씩 나온다")
+        void walksAllPagesByCreatedAtAscending() throws Exception {
+            for (int i = 1; i <= 5; i++) {
+                insertContent(i + "번", BASE.plusSeconds(i));
+            }
+
+            List<List<String>> pages = walk("limit=2&sortBy=createdAt&sortDirection=ASCENDING");
+
+            assertThat(pages)
+                    .containsExactly(List.of("1번", "2번"), List.of("3번", "4번"), List.of("5번"));
+        }
+
+        // DB는 만든 시각을 마이크로초까지 저장한다 — 커서가 초 단위로 잘리면 같은 초의 항목이 빠지거나 겹친다
+        @Test
+        @DisplayName("만든 시각이 마이크로초만 달라도 빠지거나 겹치지 않는다")
+        void keepsSubSecondPrecisionOfCreatedAt() throws Exception {
+            insertContent("1번", BASE.plusNanos(1_000));
+            insertContent("2번", BASE.plusNanos(2_000));
+            insertContent("3번", BASE.plusNanos(3_000));
+
+            List<List<String>> pages = walk("limit=1&sortBy=createdAt&sortDirection=DESCENDING");
+
+            assertThat(pages).containsExactly(List.of("3번"), List.of("2번"), List.of("1번"));
+        }
+
+        @Test
+        @DisplayName("만든 시각이 모두 같아도 id 순서로 빠짐없이 넘어간다")
+        void walksThroughSameCreatedAt() throws Exception {
+            insertContent(ID_1, "id1", BASE);
+            insertContent(ID_2, "id2", BASE);
+            insertContent(ID_3, "id3", BASE);
+
+            List<List<String>> pages = walk("limit=2&sortBy=createdAt&sortDirection=DESCENDING");
+
+            assertThat(pages).containsExactly(List.of("id3", "id2"), List.of("id1"));
+        }
+
+        // 평점이 같은 콘텐츠들 한가운데에서 페이지가 끊기는 경우 — 보조 커서(idAfter)가 없으면 깨진다
+        @Test
+        @DisplayName("평점 내림차순에서 같은 평점 중간에 페이지가 끊겨도 빠지거나 겹치지 않는다")
+        void walksRateDescendingAcrossTies() throws Exception {
+            insertWithStats(ID_1, "4.5-id1", 0, 4.5);
+            insertWithStats(ID_2, "4.5-id2", 0, 4.5);
+            insertWithStats(ID_3, "4.5-id3", 0, 4.5);
+            insertWithStats(ID_4, "3.0-id4", 0, 3.0);
+            insertWithStats(ID_5, "5.0-id5", 0, 5.0);
+
+            List<List<String>> pages = walk("limit=2&sortBy=rate&sortDirection=DESCENDING");
+
+            assertThat(pages)
+                    .containsExactly(
+                            List.of("5.0-id5", "4.5-id3"),
+                            List.of("4.5-id2", "4.5-id1"),
+                            List.of("3.0-id4"));
+        }
+
+        @Test
+        @DisplayName("평점 오름차순에서도 같은 평점 중간에 페이지가 끊겨도 빠지거나 겹치지 않는다")
+        void walksRateAscendingAcrossTies() throws Exception {
+            insertWithStats(ID_1, "4.5-id1", 0, 4.5);
+            insertWithStats(ID_2, "4.5-id2", 0, 4.5);
+            insertWithStats(ID_3, "4.5-id3", 0, 4.5);
+            insertWithStats(ID_4, "3.0-id4", 0, 3.0);
+            insertWithStats(ID_5, "5.0-id5", 0, 5.0);
+
+            List<List<String>> pages = walk("limit=2&sortBy=rate&sortDirection=ASCENDING");
+
+            assertThat(pages)
+                    .containsExactly(
+                            List.of("3.0-id4", "4.5-id1"),
+                            List.of("4.5-id2", "4.5-id3"),
+                            List.of("5.0-id5"));
+        }
+
+        // 리뷰가 없는 콘텐츠는 평점이 전부 0.0이라 실제로 가장 흔한 경우
+        @Test
+        @DisplayName("평점이 전부 0.0이어도 모든 콘텐츠가 한 번씩 나온다")
+        void walksWhenAllRatesAreZero() throws Exception {
+            insertWithStats(ID_1, "id1", 0, 0.0);
+            insertWithStats(ID_2, "id2", 0, 0.0);
+            insertWithStats(ID_3, "id3", 0, 0.0);
+            insertWithStats(ID_4, "id4", 0, 0.0);
+            insertWithStats(ID_5, "id5", 0, 0.0);
+
+            List<List<String>> pages = walk("limit=2&sortBy=rate&sortDirection=DESCENDING");
+
+            assertThat(pages)
+                    .containsExactly(List.of("id5", "id4"), List.of("id3", "id2"), List.of("id1"));
+        }
+
+        @Test
+        @DisplayName("시청자 수 내림차순으로 넘겨도 같은 수 중간에서 빠지거나 겹치지 않는다")
+        void walksWatcherCountDescendingAcrossTies() throws Exception {
+            insertWithStats(ID_1, "10-id1", 10, 0.0);
+            insertWithStats(ID_2, "10-id2", 10, 0.0);
+            insertWithStats(ID_3, "10-id3", 10, 0.0);
+            insertWithStats(ID_4, "99-id4", 99, 0.0);
+            insertWithStats(ID_5, "0-id5", 0, 0.0);
+
+            List<List<String>> pages = walk("limit=2&sortBy=watcherCount&sortDirection=DESCENDING");
+
+            assertThat(pages)
+                    .containsExactly(
+                            List.of("99-id4", "10-id3"),
+                            List.of("10-id2", "10-id1"),
+                            List.of("0-id5"));
+        }
+
+        @Test
+        @DisplayName("시청자 수 오름차순으로도 넘어간다")
+        void walksWatcherCountAscending() throws Exception {
+            insertWithStats(ID_1, "10-id1", 10, 0.0);
+            insertWithStats(ID_2, "10-id2", 10, 0.0);
+            insertWithStats(ID_4, "99-id4", 99, 0.0);
+            insertWithStats(ID_5, "0-id5", 0, 0.0);
+
+            List<List<String>> pages = walk("limit=3&sortBy=watcherCount&sortDirection=ASCENDING");
+
+            assertThat(pages)
+                    .containsExactly(List.of("0-id5", "10-id1", "10-id2"), List.of("99-id4"));
+        }
+
+        @Test
+        @DisplayName("필터를 건 채로 넘기면 필터에 맞는 것만 이어서 나온다")
+        void walksFilteredContents() throws Exception {
+            insertContent("영화1", "movie", "설명", BASE.plusSeconds(1));
+            insertContent("드라마1", "tvSeries", "설명", BASE.plusSeconds(2));
+            insertContent("영화2", "movie", "설명", BASE.plusSeconds(3));
+            insertContent("드라마2", "tvSeries", "설명", BASE.plusSeconds(4));
+            insertContent("영화3", "movie", "설명", BASE.plusSeconds(5));
+
+            List<List<String>> pages =
+                    walk("limit=2&typeEqual=movie&sortBy=createdAt&sortDirection=DESCENDING");
+
+            assertThat(pages).containsExactly(List.of("영화3", "영화2"), List.of("영화1"));
+        }
+
+        // totalCount는 조건에 맞는 전체 개수라 몇 페이지를 보든 같아야 한다 — 개수 쿼리에는 커서 조건을 넣지 않는다
+        @Test
+        @DisplayName("2페이지에서도 totalCount는 전체 개수 그대로다")
+        void keepsTotalCountOnLaterPages() throws Exception {
+            for (int i = 1; i <= 5; i++) {
+                insertContent(i + "번", BASE.plusSeconds(i));
+            }
+            DocumentContext first =
+                    fetch("limit=2&sortBy=createdAt&sortDirection=DESCENDING", null, null);
+
+            DocumentContext second =
+                    fetch(
+                            "limit=2&sortBy=createdAt&sortDirection=DESCENDING",
+                            first.read("$.nextCursor"),
+                            first.read("$.nextIdAfter"));
+
+            assertThat(second.<Integer>read("$.totalCount")).isEqualTo(5);
+            assertThat(second.<List<String>>read("$.data[*].title")).containsExactly("3번", "2번");
+        }
+
+        @ParameterizedTest(name = "sortBy={0}, cursor={1}")
+        @CsvSource({"createdAt,어제", "watcherCount,많이", "rate,높음", "watcherCount,1.5"})
+        @DisplayName("cursor가 정렬 기준에 맞는 형식이 아니면 400이다")
+        void rejectsMalformedCursor(String sortBy, String cursor) throws Exception {
+            mockMvc.perform(
+                            get("/api/contents?limit=2&sortDirection=DESCENDING")
+                                    .param("sortBy", sortBy)
+                                    .param("cursor", cursor)
+                                    .param("idAfter", ID_1.toString()))
+                    .andExpect(status().isBadRequest());
+        }
 
         private UUID insertWithStats(
-                String title, Instant createdAt, long watcherCount, double averageRating) {
-            UUID id = insertContent(title, createdAt);
+                UUID id, String title, long watcherCount, double averageRating) {
+            insertContent(id, title, BASE);
             jdbcTemplate.update(
                     "UPDATE contents SET watcher_count = ?, average_rating = ? WHERE id = ?",
                     watcherCount,
@@ -441,6 +708,57 @@ class ContentFindAllIntegrationTest {
                     id);
             return id;
         }
+
+        // 다음 페이지가 없을 때까지 넘기면서 페이지별 제목을 모은다
+        private List<List<String>> walk(String query) throws Exception {
+            List<List<String>> pages = new ArrayList<>();
+            String cursor = null;
+            String idAfter = null;
+            // 커서가 무시되면 같은 페이지가 끝없이 나오므로 횟수를 제한한다
+            for (int i = 0; i < 10; i++) {
+                DocumentContext page = fetch(query, cursor, idAfter);
+                pages.add(page.read("$.data[*].title"));
+                if (!page.<Boolean>read("$.hasNext")) {
+                    return pages;
+                }
+                cursor = page.read("$.nextCursor");
+                idAfter = page.read("$.nextIdAfter");
+            }
+            throw new AssertionError("10페이지를 넘겨도 끝나지 않음 — 커서가 적용되지 않는 것으로 보임: " + pages);
+        }
+
+        private DocumentContext fetch(String query, String cursor, String idAfter)
+                throws Exception {
+            MockHttpServletRequestBuilder request = get("/api/contents?" + query);
+            if (cursor != null) {
+                request.param("cursor", cursor);
+            }
+            if (idAfter != null) {
+                request.param("idAfter", idAfter);
+            }
+            String body =
+                    mockMvc.perform(request)
+                            .andExpect(status().isOk())
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString(StandardCharsets.UTF_8);
+            // 값이 null이거나 필드가 없으면 null로 읽는다
+            return JsonPath.using(
+                            Configuration.defaultConfiguration()
+                                    .addOptions(Option.DEFAULT_PATH_LEAF_TO_NULL))
+                    .parse(body);
+        }
+    }
+
+    private UUID insertWithStats(
+            String title, Instant createdAt, long watcherCount, double averageRating) {
+        UUID id = insertContent(title, createdAt);
+        jdbcTemplate.update(
+                "UPDATE contents SET watcher_count = ?, average_rating = ? WHERE id = ?",
+                watcherCount,
+                averageRating,
+                id);
+        return id;
     }
 
     private void addTag(UUID contentId, String name) {

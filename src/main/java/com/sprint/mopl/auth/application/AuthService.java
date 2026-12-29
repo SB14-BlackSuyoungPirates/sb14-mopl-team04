@@ -4,6 +4,7 @@ import com.sprint.mopl.auth.application.provided.AuthTokenUseCase;
 import com.sprint.mopl.auth.application.provided.AuthTokens;
 import com.sprint.mopl.auth.application.provided.AuthUseCase;
 import com.sprint.mopl.auth.application.required.TokenProvider;
+import com.sprint.mopl.auth.application.required.VerifiedToken;
 import com.sprint.mopl.auth.domain.exception.AuthErrorType;
 import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.security.LoginUser;
@@ -46,6 +47,6 @@ public class AuthService implements AuthUseCase, AuthTokenUseCase {
 
     @Override
     public Optional<LoginUser> authenticateAccessToken(String accessToken) {
-        throw new UnsupportedOperationException();
+        return tokenProvider.parseAccessToken(accessToken).map(VerifiedToken::toLoginUser);
     }
 }

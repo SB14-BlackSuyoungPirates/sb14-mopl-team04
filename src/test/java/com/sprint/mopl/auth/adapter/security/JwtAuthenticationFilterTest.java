@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -36,15 +38,16 @@ class JwtAuthenticationFilterTest {
         MDC.clear();
     }
 
-    @Test
-    @DisplayName("유효한 Access 토큰이면 인증 정보를 저장하고 요청 중에만 MDC userId를 남긴다")
-    void validToken_setsAuthenticationAndClearsMdcAfterRequest() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"Bearer", "bearer", "BEARER"})
+    @DisplayName("Bearer 대소문자에 관계없이 같은 토큰으로 인증하고 요청 중에만 MDC userId를 남긴다")
+    void validToken_setsAuthenticationAndClearsMdcAfterRequest(String scheme) throws Exception {
         LoginUser loginUser =
                 new LoginUser(UUID.randomUUID(), "user@mopl.io", Role.USER, UUID.randomUUID());
-        given(authTokenUseCase.authenticateAccessToken("valid-token"))
+        given(authTokenUseCase.authenticateAccessToken("Valid-Token"))
                 .willReturn(Optional.of(loginUser));
         MockHttpServletRequest request = requestTo("/api/users/me");
-        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer valid-token");
+        request.addHeader(HttpHeaders.AUTHORIZATION, scheme + " Valid-Token");
         AtomicReference<Authentication> seenAuthentication = new AtomicReference<>();
         AtomicReference<String> seenUserId = new AtomicReference<>();
         FilterChain chain =

@@ -3,6 +3,7 @@ package com.sprint.mopl.auth.adapter.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -12,10 +13,14 @@ import com.sprint.mopl.support.IntegrationTest;
 import com.sprint.mopl.user.application.provided.command.CreateUserCommand;
 import com.sprint.mopl.user.application.provided.command.UserCommandUseCase;
 import com.sprint.mopl.user.domain.User;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
@@ -23,6 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @IntegrationTest
 @AutoConfigureMockMvc
@@ -30,6 +36,7 @@ class AuthSignInIntegrationTest {
 
     private static final String EMAIL = "signin@mopl.io";
     private static final String PASSWORD = "Password1!";
+    private static final String SIGN_IN = "/api/auth/sign-in";
 
     @Autowired private MockMvc mockMvc;
     @Autowired private UserCommandUseCase userCommandUseCase;
@@ -81,10 +88,65 @@ class AuthSignInIntegrationTest {
     }
 
     @Test
+    @DisplayName("Swagger에 로그인은 사전 인증 없이 폼 본문으로 요청하도록 표시된다")
+    void documentsSignInAsFormBody() throws Exception {
+        String operation = "$.paths['" + SIGN_IN + "'].post";
+        String form = operation + ".requestBody.content['application/x-www-form-urlencoded']";
+
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(operation + ".requestBody.required").value(true))
+                .andExpect(jsonPath(operation + ".parameters[?(@.in == 'query')]").doesNotExist())
+                .andExpect(jsonPath(operation + ".security").isEmpty())
+                .andExpect(
+                        jsonPath(form + ".schema['$ref']")
+                                .value("#/components/schemas/SignInRequest"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("formsWithQueryCredentials")
+    @DisplayName("로그인 정보의 일부라도 쿼리로 보내면 400으로 거절하고 쿠키를 발급하지 않는다")
+    void rejectsQueryCredentials(MockHttpServletRequestBuilder request) throws Exception {
+        mockMvc.perform(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.exceptionName").value("INVALID_REQUEST"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    private static Stream<MockHttpServletRequestBuilder> formsWithQueryCredentials() {
+        return Stream.of(
+                loginForm().queryParam("username", EMAIL).queryParam("password", PASSWORD),
+                loginForm().formField("username", EMAIL).queryParam("password", PASSWORD),
+                loginForm().queryParam("username", EMAIL).formField("password", PASSWORD));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidForms")
+    @DisplayName("필수값이 없거나 이메일 형식이 잘못되면 400과 필드 오류를 반환한다")
+    void rejectsInvalidForm(MockHttpServletRequestBuilder request, String field) throws Exception {
+        mockMvc.perform(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.exceptionName").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.details." + field).exists())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    private static Stream<Arguments> invalidForms() {
+        return Stream.of(
+                Arguments.of(loginForm().formField("password", PASSWORD), "username"),
+                Arguments.of(loginForm().formField("username", EMAIL), "password"),
+                Arguments.of(loginForm("", PASSWORD), "username"),
+                Arguments.of(loginForm(EMAIL, ""), "password"),
+                Arguments.of(loginForm("  ", PASSWORD), "username"),
+                Arguments.of(loginForm(EMAIL, "  "), "password"),
+                Arguments.of(loginForm("invalid", PASSWORD), "username"));
+    }
+
+    @Test
     @DisplayName("JSON으로 로그인하면 415로 거절한다")
     void signInWithJsonIsUnsupported() throws Exception {
         mockMvc.perform(
-                        post("/api/auth/sign-in")
+                        post(SIGN_IN)
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(
                                         """
@@ -101,10 +163,14 @@ class AuthSignInIntegrationTest {
     }
 
     private ResultActions signIn() throws Exception {
-        return mockMvc.perform(
-                post("/api/auth/sign-in")
-                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .param("username", EMAIL)
-                        .param("password", PASSWORD));
+        return mockMvc.perform(loginForm(EMAIL, PASSWORD));
+    }
+
+    private static MockHttpServletRequestBuilder loginForm(String username, String password) {
+        return loginForm().formField("username", username).formField("password", password);
+    }
+
+    private static MockHttpServletRequestBuilder loginForm() {
+        return post(SIGN_IN).contentType(MediaType.APPLICATION_FORM_URLENCODED);
     }
 }

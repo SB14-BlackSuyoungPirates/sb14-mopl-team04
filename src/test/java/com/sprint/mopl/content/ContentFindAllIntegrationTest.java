@@ -686,6 +686,50 @@ class ContentFindAllIntegrationTest {
             assertThat(second.<List<String>>read("$.data[*].title")).containsExactly("3번", "2번");
         }
 
+        // 커서는 정렬값(cursor)과 id(idAfter)가 한 쌍이어야 위치를 가리킬 수 있다
+        @Test
+        @DisplayName("cursor만 있고 idAfter가 없으면 커서 없이 처음부터 준다")
+        void ignoresCursorWithoutIdAfter() throws Exception {
+            for (int i = 1; i <= 3; i++) {
+                insertContent(i + "번", BASE.plusSeconds(i));
+            }
+
+            mockMvc.perform(
+                            get("/api/contents?limit=2" + LATEST_FIRST)
+                                    .param("cursor", BASE.plusSeconds(2).toString()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[*].title", Matchers.contains("3번", "2번")));
+        }
+
+        @Test
+        @DisplayName("idAfter만 있고 cursor가 없으면 커서 없이 처음부터 준다")
+        void ignoresIdAfterWithoutCursor() throws Exception {
+            for (int i = 1; i <= 3; i++) {
+                insertContent(i + "번", BASE.plusSeconds(i));
+            }
+
+            mockMvc.perform(
+                            get("/api/contents?limit=2" + LATEST_FIRST)
+                                    .param("idAfter", ID_1.toString()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[*].title", Matchers.contains("3번", "2번")));
+        }
+
+        @Test
+        @DisplayName("마지막 항목을 가리키는 커서로 요청하면 빈 목록과 hasNext false를 준다")
+        void returnsEmptyAfterLastItem() throws Exception {
+            insertContent(ID_1, "하나뿐", BASE);
+
+            mockMvc.perform(
+                            get("/api/contents?limit=2" + LATEST_FIRST)
+                                    .param("cursor", BASE.toString())
+                                    .param("idAfter", ID_1.toString()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty())
+                    .andExpect(jsonPath("$.hasNext").value(false))
+                    .andExpect(jsonPath("$.totalCount").value(1));
+        }
+
         @ParameterizedTest(name = "sortBy={0}, cursor={1}")
         @CsvSource({"createdAt,어제", "watcherCount,많이", "rate,높음", "watcherCount,1.5"})
         @DisplayName("cursor가 정렬 기준에 맞는 형식이 아니면 400이다")

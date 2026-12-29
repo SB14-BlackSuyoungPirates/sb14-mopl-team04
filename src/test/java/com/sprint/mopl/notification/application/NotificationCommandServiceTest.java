@@ -8,11 +8,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.notification.adapter.persistence.NotificationJpaRepository;
 import com.sprint.mopl.notification.adapter.persistence.NotificationReceiverJpaRepository;
+import com.sprint.mopl.notification.adapter.web.dto.response.NotificationDto;
+import com.sprint.mopl.notification.application.provided.sse.SseEventType;
+import com.sprint.mopl.notification.application.provided.sse.SseSendUseCase;
 import com.sprint.mopl.notification.domain.Notification;
 import com.sprint.mopl.notification.domain.NotificationMessage;
 import com.sprint.mopl.notification.domain.exception.NotificationErrorType;
@@ -40,8 +44,10 @@ class NotificationCommandServiceTest {
     private final NotificationWriter writer = mock(NotificationWriter.class);
     private final NotificationJpaRepository notificationRepository =
             mock(NotificationJpaRepository.class);
+    private final SseSendUseCase sseSendUseCase = mock(SseSendUseCase.class);
     private final NotificationCommandService service =
-            new NotificationCommandService(receiverRepository, writer, notificationRepository);
+            new NotificationCommandService(
+                    receiverRepository, writer, notificationRepository, sseSendUseCase);
 
     @Test
     @DisplayName("본인 행동으로 생긴 알림은 본인에게 보내지 않는다")
@@ -52,9 +58,37 @@ class NotificationCommandServiceTest {
     }
 
     @Test
+    @DisplayName("새로 저장된 알림을 알림 ID와 함께 수신자에게 실시간으로 보낸다")
+    void pushesSavedNotification() {
+        Notification notification = notificationOf(RECEIVER_ID);
+        UUID notificationId = UUID.randomUUID();
+        ReflectionTestUtils.setField(notification, "id", notificationId);
+        when(writer.saveNew(List.of(RECEIVER_ID), MESSAGE)).thenReturn(List.of(notification));
+
+        service.notifyUser(RECEIVER_ID, ACTOR_ID, MESSAGE);
+
+        verify(sseSendUseCase)
+                .send(
+                        RECEIVER_ID,
+                        SseEventType.NOTIFICATIONS,
+                        notificationId,
+                        NotificationDto.from(notification));
+    }
+
+    @Test
+    @DisplayName("이미 받은 알림이라 새로 저장된 것이 없으면 실시간으로도 보내지 않는다")
+    void doesNotPushDuplicate() {
+        when(writer.saveNew(any(), any())).thenReturn(List.of());
+
+        service.notifyUser(RECEIVER_ID, ACTOR_ID, MESSAGE);
+
+        verifyNoInteractions(sseSendUseCase);
+    }
+
+    @Test
     @DisplayName("동시에 저장되어 유니크 제약에 걸리면 한 번 다시 시도한다")
     void retriesOnceOnConflict() {
-        when(writer.saveNew(any(), any())).thenThrow(violation("23505")).thenReturn(0);
+        when(writer.saveNew(any(), any())).thenThrow(violation("23505")).thenReturn(List.of());
 
         service.notifyUser(RECEIVER_ID, ACTOR_ID, MESSAGE);
 

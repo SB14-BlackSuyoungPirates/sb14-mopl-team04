@@ -3,6 +3,8 @@ package com.sprint.mopl.notification.application.provided.command;
 import com.sprint.mopl.notification.domain.NotificationMessage;
 import java.util.UUID;
 
+// 다른 도메인은 직접 호출하지 말고 이벤트를 발행할 것
+// 트랜잭션 안에서 notify* 메서드를 직접 호출하면, 롤백되어도 SSE 알림은 이미 전송될 수 있음
 public interface NotificationCommandUseCase {
 
     // 시스템이 보내는 알림 (행위자 없음)

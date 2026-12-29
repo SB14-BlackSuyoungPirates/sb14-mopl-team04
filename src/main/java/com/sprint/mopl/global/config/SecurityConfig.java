@@ -30,6 +30,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth ->
                         auth.requestMatchers(HttpMethod.POST, "/api/contents")
                                 .hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.GET, "/api/contents", "/api/contents/*")
+                                .authenticated()
                                 .anyRequest()
                                 .permitAll());
 

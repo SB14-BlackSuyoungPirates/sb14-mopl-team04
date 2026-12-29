@@ -15,7 +15,13 @@ public class RefreshTokenCookie {
     private final JwtProperties jwtProperties;
 
     public ResponseCookie create(String refreshToken, Duration maxAge) {
-        throw new UnsupportedOperationException();
+        return ResponseCookie.from(COOKIE_NAME, refreshToken)
+                .httpOnly(true)
+                .secure(jwtProperties.cookieSecure())
+                .sameSite("Lax")
+                .path(COOKIE_PATH)
+                .maxAge(maxAge)
+                .build();
     }
 
     public ResponseCookie expire() {

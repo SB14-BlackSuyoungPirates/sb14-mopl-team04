@@ -56,7 +56,7 @@ class NotificationApiIntegrationTest {
 
     @ParameterizedTest
     @CsvSource({"DESCENDING, DESC", "ASCENDING, ASC"})
-    @DisplayName("생성 시각이 같은 알림이 섞여 있어도 끝까지 넘기면 본인 알림만 빠짐·중복 없이 순서대로 나온다")
+    @DisplayName("생성 시각이 같은 알림이 섞여 있어도 끝까지 넘기면 안 읽은 본인 알림만 빠짐·중복 없이 순서대로 나온다")
     void pagesThroughOwnNotifications(String sortDirection, String sqlDirection) throws Exception {
         insertNotification(woody, BASE_TIME.minusSeconds(1));
         for (int i = 0; i < 4; i++) {
@@ -64,6 +64,7 @@ class NotificationApiIntegrationTest {
         }
         insertNotification(woody, BASE_TIME.plusSeconds(1));
         insertNotification(buzz, BASE_TIME);
+        markAsRead(insertNotification(woody, BASE_TIME)); // 읽은 알림은 목록·개수에서 빠져야 함
 
         List<String> ids = new ArrayList<>();
         String cursor = null;
@@ -94,7 +95,7 @@ class NotificationApiIntegrationTest {
 
         List<String> expected =
                 jdbcTemplate.queryForList(
-                        "SELECT id::text FROM notifications WHERE receiver_id = ? ORDER BY created_at %s, id %s"
+                        "SELECT id::text FROM notifications WHERE receiver_id = ? AND read_at IS NULL ORDER BY created_at %s, id %s"
                                 .formatted(sqlDirection, sqlDirection),
                         String.class,
                         woody);
@@ -137,7 +138,7 @@ class NotificationApiIntegrationTest {
                         delete("/api/notifications/{id}", notificationId)
                                 .with(user(loginUser(woody))))
                 .andExpect(status().isNoContent());
-        assertThat(countNotifications()).isZero();
+        assertThat(countUnread()).isZero();
 
         mockMvc.perform(
                         delete("/api/notifications/{id}", notificationId)
@@ -147,7 +148,7 @@ class NotificationApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("다른 사용자의 알림을 읽음 처리하면 403이고 알림은 남아 있다")
+    @DisplayName("다른 사용자의 알림을 읽음 처리하면 403이고 안 읽은 상태로 남는다")
     void cannotReadOthersNotification() throws Exception {
         UUID notificationId = insertNotification(woody, BASE_TIME);
 
@@ -156,7 +157,7 @@ class NotificationApiIntegrationTest {
                                 .with(user(loginUser(buzz))))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.exceptionName").value("NOTIFICATION_FORBIDDEN"));
-        assertThat(countNotifications()).isEqualTo(1);
+        assertThat(countUnread()).isEqualTo(1);
     }
 
     @Test
@@ -176,8 +177,9 @@ class NotificationApiIntegrationTest {
         return new LoginUser(userId, "user@mopl.io", Role.USER);
     }
 
-    private long countNotifications() {
-        return jdbcTemplate.queryForObject("SELECT count(*) FROM notifications", Long.class);
+    private long countUnread() {
+        return jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM notifications WHERE read_at IS NULL", Long.class);
     }
 
     private UUID insertUser(String name) {
@@ -188,6 +190,11 @@ class NotificationApiIntegrationTest {
                 name + "@mopl.io",
                 name);
         return id;
+    }
+
+    private void markAsRead(UUID notificationId) {
+        jdbcTemplate.update(
+                "UPDATE notifications SET read_at = now() WHERE id = ?", notificationId);
     }
 
     private UUID insertNotification(UUID receiverId, Instant createdAt) {

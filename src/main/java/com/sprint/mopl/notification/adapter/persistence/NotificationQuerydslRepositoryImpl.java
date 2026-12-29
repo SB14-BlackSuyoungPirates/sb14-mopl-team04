@@ -24,6 +24,7 @@ public class NotificationQuerydslRepositoryImpl implements NotificationQuerydslR
                 .selectFrom(notification)
                 .where(
                         notification.receiver.id.eq(receiverId),
+                        notification.readAt.isNull(),
                         afterCursor(cursor, idAfter, ascending))
                 // 생성 시각이 같은 알림의 순서를 고정하기 위해 id를 보조 정렬로 사용
                 .orderBy(

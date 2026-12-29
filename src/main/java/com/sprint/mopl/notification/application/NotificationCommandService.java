@@ -73,14 +73,14 @@ public class NotificationCommandService implements NotificationCommandUseCase {
         Map<String, String> details = Map.of("notificationId", notificationId.toString());
         Notification notification =
                 notificationJpaRepository
-                        .findById(notificationId)
+                        .findByIdAndReadAtIsNull(notificationId)
                         .orElseThrow(() ->
                                 new MoplException(
                                         NotificationErrorType.NOTIFICATION_NOT_FOUND, details));
         if (!notification.isReceivedBy(userId)) {
             throw new MoplException(NotificationErrorType.NOTIFICATION_FORBIDDEN, details);
         }
-        notificationJpaRepository.deleteOneById(notificationId);
+        notification.markAsRead();
     }
 
     private void notifyAll(

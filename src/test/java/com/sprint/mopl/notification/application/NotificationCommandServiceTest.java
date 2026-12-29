@@ -1,5 +1,6 @@
 package com.sprint.mopl.notification.application;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -133,22 +134,24 @@ class NotificationCommandServiceTest {
     }
 
     @Test
-    @DisplayName("본인 알림을 읽음 처리하면 삭제한다")
-    void readDeletesOwnNotification() {
+    @DisplayName("본인 알림을 읽음 처리하면 읽은 시각이 기록된다")
+    void readMarksOwnNotification() {
         UUID notificationId = UUID.randomUUID();
-        when(notificationRepository.findById(notificationId))
-                .thenReturn(Optional.of(notificationOf(RECEIVER_ID)));
+        Notification notification = notificationOf(RECEIVER_ID);
+        when(notificationRepository.findByIdAndReadAtIsNull(notificationId))
+                .thenReturn(Optional.of(notification));
 
         service.read(RECEIVER_ID, notificationId);
 
-        verify(notificationRepository).deleteOneById(notificationId);
+        assertThat(notification.getReadAt()).isNotNull();
     }
 
     @Test
     @DisplayName("없는 알림을 읽음 처리하면 NOTIFICATION_NOT_FOUND 예외가 난다")
     void readFailsWhenNotFound() {
         UUID notificationId = UUID.randomUUID();
-        when(notificationRepository.findById(notificationId)).thenReturn(Optional.empty());
+        when(notificationRepository.findByIdAndReadAtIsNull(notificationId))
+                .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.read(RECEIVER_ID, notificationId))
                 .isInstanceOf(MoplException.class)
@@ -157,17 +160,18 @@ class NotificationCommandServiceTest {
     }
 
     @Test
-    @DisplayName("다른 사용자의 알림은 읽음 처리할 수 없고 삭제되지 않는다")
+    @DisplayName("다른 사용자의 알림은 읽음 처리할 수 없다")
     void readFailsForOthersNotification() {
         UUID notificationId = UUID.randomUUID();
-        when(notificationRepository.findById(notificationId))
-                .thenReturn(Optional.of(notificationOf(RECEIVER_ID)));
+        Notification notification = notificationOf(RECEIVER_ID);
+        when(notificationRepository.findByIdAndReadAtIsNull(notificationId))
+                .thenReturn(Optional.of(notification));
 
         assertThatThrownBy(() -> service.read(ACTOR_ID, notificationId))
                 .isInstanceOf(MoplException.class)
                 .hasFieldOrPropertyWithValue(
                         "errorType", NotificationErrorType.NOTIFICATION_FORBIDDEN);
-        verify(notificationRepository, never()).deleteOneById(any());
+        assertThat(notification.getReadAt()).isNull();
     }
 
     private static Notification notificationOf(UUID receiverId) {

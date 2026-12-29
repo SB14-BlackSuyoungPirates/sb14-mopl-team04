@@ -44,7 +44,7 @@ public class NotificationQueryService implements NotificationQueryUseCase {
                 hasNext ? last.getCreatedAt().toString() : null,
                 hasNext ? last.getId() : null,
                 hasNext,
-                notificationJpaRepository.countByReceiverId(receiverId),
+                notificationJpaRepository.countByReceiverIdAndReadAtIsNull(receiverId),
                 request.sortBy(),
                 request.sortDirection());
     }

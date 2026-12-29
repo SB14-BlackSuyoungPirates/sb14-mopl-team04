@@ -1,6 +1,8 @@
 package com.sprint.mopl.playlist.adapter.web;
 
 import com.sprint.mopl.global.dto.CursorResponse;
+import com.sprint.mopl.global.exception.MoplException;
+import com.sprint.mopl.global.exception.errortype.CommonErrorType;
 import com.sprint.mopl.global.security.LoginUser;
 import com.sprint.mopl.global.type.SortDirection;
 import com.sprint.mopl.playlist.adapter.web.dto.request.PlaylistListRequest;
@@ -35,12 +37,13 @@ public class PlaylistApiController {
     @Operation(summary = "플레이리스트 단건 조회", description = "플레이리스트 ID로 상세 정보와 포함된 콘텐츠 목록을 조회합니다.")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "조회 성공"),
+        @ApiResponse(responseCode = "401", description = "인증 필요"),
         @ApiResponse(responseCode = "404", description = "플레이리스트를 찾을 수 없음")
     })
     public ResponseEntity<PlaylistDto> getPlaylist(
             @AuthenticationPrincipal LoginUser loginUser, @PathVariable UUID playlistId) {
-        UUID currentUserId = loginUser != null ? loginUser.id() : null;
-        return ResponseEntity.ok(playlistQueryUseCase.getPlaylist(currentUserId, playlistId));
+        return ResponseEntity.ok(
+                playlistQueryUseCase.getPlaylist(requireLoginUserId(loginUser), playlistId));
     }
 
     @GetMapping
@@ -49,7 +52,8 @@ public class PlaylistApiController {
             description = "키워드·소유자·구독자 필터와 updatedAt/subscribeCount 커서 페이지네이션으로 플레이리스트 목록을 조회합니다.")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "조회 성공"),
-        @ApiResponse(responseCode = "400", description = "잘못된 커서, 정렬 기준 또는 필수 파라미터 누락")
+        @ApiResponse(responseCode = "400", description = "잘못된 커서, 정렬 기준 또는 필수 파라미터 누락"),
+        @ApiResponse(responseCode = "401", description = "인증 필요")
     })
     public ResponseEntity<CursorResponse<PlaylistDto>> getPlaylists(
             @AuthenticationPrincipal LoginUser loginUser,
@@ -61,7 +65,6 @@ public class PlaylistApiController {
             @RequestParam @Min(1) @Max(100) int limit,
             @RequestParam @NotBlank String sortBy,
             @RequestParam SortDirection sortDirection) {
-        UUID currentUserId = loginUser != null ? loginUser.id() : null;
         PlaylistListRequest request =
                 new PlaylistListRequest(
                         keywordLike,
@@ -72,6 +75,14 @@ public class PlaylistApiController {
                         limit,
                         sortBy,
                         sortDirection);
-        return ResponseEntity.ok(playlistQueryUseCase.getPlaylists(currentUserId, request));
+        return ResponseEntity.ok(
+                playlistQueryUseCase.getPlaylists(requireLoginUserId(loginUser), request));
+    }
+
+    private UUID requireLoginUserId(LoginUser loginUser) {
+        if (loginUser == null) {
+            throw new MoplException(CommonErrorType.UNAUTHORIZED);
+        }
+        return loginUser.id();
     }
 }

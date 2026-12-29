@@ -20,7 +20,7 @@ import com.sprint.mopl.user.domain.User;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -219,21 +219,9 @@ class PlaylistQueryIntegrationTest {
                 .andExpect(jsonPath("$.data[0].id").value(p2.getId().toString()));
     }
 
-    @Test
-    @DisplayName("GET /api/playlists — updatedAt 및 subscribeCount 커서(동일 값 idAfter 포함) 연속성이 보장된다")
-    void getPlaylists_cursorPaginationForUpdatedAtAndSubscribeCount() throws Exception {
-        User owner = saveUser("cursor-owner@mopl.test", "커서작성자", null);
-        Instant sameTime = Instant.parse("2026-12-28T12:00:00Z");
-        List<UUID> expectedIds = new ArrayList<>();
-
-        long[] counts = {10L, 10L, 5L, 5L, 1L};
-        for (int i = 0; i < 5; i++) {
-            Instant updatedAt = (i < 2) ? sameTime : sameTime.plusSeconds(i);
-            Playlist p = savePlaylist(owner, "플리 " + i, "설명 " + i, counts[i], updatedAt);
-            expectedIds.add(p.getId());
-        }
-
-        List<UUID> collectedBySub = new ArrayList<>();
+    private List<UUID> collectAllIds(User me, String sortBy, String sortDirection, int limit)
+            throws Exception {
+        List<UUID> collected = new ArrayList<>();
         String cursor = null;
         String idAfter = null;
         boolean hasNext = true;
@@ -242,10 +230,10 @@ class PlaylistQueryIntegrationTest {
         while (hasNext) {
             var req =
                     get("/api/playlists")
-                            .param("limit", "2")
-                            .param("sortBy", "subscribeCount")
-                            .param("sortDirection", "DESCENDING")
-                            .with(user(loginUser(owner)));
+                            .param("limit", String.valueOf(limit))
+                            .param("sortBy", sortBy)
+                            .param("sortDirection", sortDirection)
+                            .with(user(loginUser(me)));
             if (cursor != null) {
                 req.param("cursor", cursor);
             }
@@ -256,14 +244,14 @@ class PlaylistQueryIntegrationTest {
             String json =
                     mockMvc.perform(req)
                             .andExpect(status().isOk())
-                            .andExpect(jsonPath("$.sortBy").value("subscribeCount"))
+                            .andExpect(jsonPath("$.sortBy").value(sortBy))
                             .andExpect(jsonPath("$.totalCount").value(5))
                             .andReturn()
                             .getResponse()
                             .getContentAsString();
 
             List<String> pageIds = JsonPath.read(json, "$.data[*].id");
-            pageIds.forEach(id -> collectedBySub.add(UUID.fromString(id)));
+            pageIds.forEach(id -> collected.add(UUID.fromString(id)));
             hasNext = JsonPath.read(json, "$.hasNext");
             cursor = JsonPath.read(json, "$.nextCursor");
             idAfter = JsonPath.read(json, "$.nextIdAfter");
@@ -273,57 +261,47 @@ class PlaylistQueryIntegrationTest {
         assertThat(pages).isEqualTo(3);
         assertThat(cursor).isNull();
         assertThat(idAfter).isNull();
-        assertThat(collectedBySub).hasSize(5);
-        assertThat(new HashSet<>(collectedBySub)).isEqualTo(Set.copyOf(expectedIds));
+        return collected;
+    }
 
-        String ascSubJson =
-                mockMvc.perform(
-                                get("/api/playlists")
-                                        .param("limit", "5")
-                                        .param("sortBy", "subscribeCount")
-                                        .param("sortDirection", "ASCENDING")
-                                        .with(user(loginUser(owner))))
-                        .andExpect(status().isOk())
-                        .andExpect(jsonPath("$.sortBy").value("subscribeCount"))
-                        .andReturn()
-                        .getResponse()
-                        .getContentAsString();
-        List<String> ascSubIds = JsonPath.read(ascSubJson, "$.data[*].id");
-        assertThat(ascSubIds.stream().map(UUID::fromString).toList())
-                .isEqualTo(collectedBySub.reversed());
+    @Test
+    @DisplayName(
+            "GET /api/playlists — updatedAt 및 subscribeCount 커서(페이지 경계 동률 idAfter 포함) 정렬과 연속성이 보장된다")
+    void getPlaylists_cursorPaginationForUpdatedAtAndSubscribeCount() throws Exception {
+        record Fixture(UUID id, long subscriberCount, Instant updatedAt) {}
 
-        List<UUID> collectedByUpdatedAt = new ArrayList<>();
-        cursor = null;
-        idAfter = null;
-        hasNext = true;
-        while (hasNext) {
-            var req =
-                    get("/api/playlists")
-                            .param("limit", "2")
-                            .param("sortBy", "updatedAt")
-                            .param("sortDirection", "DESCENDING")
-                            .with(user(loginUser(owner)));
-            if (cursor != null) {
-                req.param("cursor", cursor);
-            }
-            if (idAfter != null) {
-                req.param("idAfter", idAfter);
-            }
-            String json =
-                    mockMvc.perform(req)
-                            .andExpect(status().isOk())
-                            .andExpect(jsonPath("$.sortBy").value("updatedAt"))
-                            .andReturn()
-                            .getResponse()
-                            .getContentAsString();
-            List<String> pageIds = JsonPath.read(json, "$.data[*].id");
-            pageIds.forEach(id -> collectedByUpdatedAt.add(UUID.fromString(id)));
-            hasNext = JsonPath.read(json, "$.hasNext");
-            cursor = JsonPath.read(json, "$.nextCursor");
-            idAfter = JsonPath.read(json, "$.nextIdAfter");
+        User owner = saveUser("cursor-owner@mopl.test", "커서작성자", null);
+        Instant sameTime = Instant.parse("2026-12-28T12:00:00Z");
+        List<Fixture> fixtures = new ArrayList<>();
+
+        long[] counts = {10L, 10L, 10L, 5L, 1L};
+        for (int i = 0; i < 5; i++) {
+            Instant updatedAt = (i < 3) ? sameTime : sameTime.plusSeconds(i);
+            Playlist p = savePlaylist(owner, "플리 " + i, "설명 " + i, counts[i], updatedAt);
+            fixtures.add(new Fixture(p.getId(), counts[i], updatedAt));
         }
-        assertThat(collectedByUpdatedAt).hasSize(5);
-        assertThat(new HashSet<>(collectedByUpdatedAt)).isEqualTo(Set.copyOf(expectedIds));
+
+        Comparator<Fixture> bySubAsc =
+                Comparator.comparingLong(Fixture::subscriberCount)
+                        .thenComparing(f -> f.id().toString());
+        Comparator<Fixture> byUpdatedAsc =
+                Comparator.comparing(Fixture::updatedAt).thenComparing(f -> f.id().toString());
+
+        List<UUID> expectedSubDesc =
+                fixtures.stream().sorted(bySubAsc.reversed()).map(Fixture::id).toList();
+        List<UUID> expectedSubAsc = fixtures.stream().sorted(bySubAsc).map(Fixture::id).toList();
+        List<UUID> expectedUpdatedDesc =
+                fixtures.stream().sorted(byUpdatedAsc.reversed()).map(Fixture::id).toList();
+        List<UUID> expectedUpdatedAsc =
+                fixtures.stream().sorted(byUpdatedAsc).map(Fixture::id).toList();
+
+        assertThat(collectAllIds(owner, "subscribeCount", "DESCENDING", 2))
+                .isEqualTo(expectedSubDesc);
+        assertThat(collectAllIds(owner, "subscribeCount", "ASCENDING", 2))
+                .isEqualTo(expectedSubAsc);
+        assertThat(collectAllIds(owner, "updatedAt", "DESCENDING", 2))
+                .isEqualTo(expectedUpdatedDesc);
+        assertThat(collectAllIds(owner, "updatedAt", "ASCENDING", 2)).isEqualTo(expectedUpdatedAsc);
     }
 
     @Test
@@ -362,15 +340,27 @@ class PlaylistQueryIntegrationTest {
 
         mockMvc.perform(listPlaylists(me, "subscriberCount")).andExpect(status().isBadRequest());
 
-        mockMvc.perform(listPlaylists(me, "updatedAt").param("cursor", "not-a-date"))
+        mockMvc.perform(
+                        listPlaylists(me, "updatedAt")
+                                .param("cursor", "not-a-date")
+                                .param("idAfter", UUID.randomUUID().toString()))
                 .andExpect(status().isBadRequest());
 
-        mockMvc.perform(listPlaylists(me, "subscribeCount").param("cursor", "not-a-number"))
+        mockMvc.perform(
+                        listPlaylists(me, "subscribeCount")
+                                .param("cursor", "not-a-number")
+                                .param("idAfter", UUID.randomUUID().toString()))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(
                         listPlaylists(me, "updatedAt")
                                 .param("idAfter", UUID.randomUUID().toString()))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(listPlaylists(me, "updatedAt").param("cursor", "2026-12-28T12:00:00Z"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(listPlaylists(me, "subscribeCount").param("cursor", "0"))
                 .andExpect(status().isBadRequest());
 
         mockMvc.perform(
@@ -391,40 +381,44 @@ class PlaylistQueryIntegrationTest {
     }
 
     @Test
-    @DisplayName("비로그인 조회·빈 검색 결과·태그가 없는 콘텐츠도 정상 반환된다")
-    void getPlaylists_anonymousEmptyResultAndTaglessContent() throws Exception {
-        User owner = saveUser("anon-owner@mopl.test", "작성자", null);
+    @DisplayName("빈 검색 결과와 태그가 없는 콘텐츠도 정상 반환된다")
+    void getPlaylists_emptyResultAndTaglessContent() throws Exception {
+        User owner = saveUser("tagless-owner@mopl.test", "작성자", null);
         Playlist playlist =
                 savePlaylist(owner, "태그없는 플리", "설명", 0L, Instant.parse("2026-12-28T15:00:00Z"));
         Content taglessContent = saveContent("태그없는영화", Set.of(), null);
         addContent(playlist.getId(), taglessContent.getId());
 
-        mockMvc.perform(get("/api/playlists/{id}", playlist.getId()))
+        mockMvc.perform(get("/api/playlists/{id}", playlist.getId()).with(user(loginUser(owner))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.subscribedByMe").value(false))
                 .andExpect(jsonPath("$.contents.length()").value(1))
                 .andExpect(jsonPath("$.contents[0].id").value(taglessContent.getId().toString()))
                 .andExpect(jsonPath("$.contents[0].tags.length()").value(0));
 
-        mockMvc.perform(
-                        get("/api/playlists")
-                                .param("limit", "20")
-                                .param("sortBy", "updatedAt")
-                                .param("sortDirection", "DESCENDING"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].subscribedByMe").value(false));
-
-        mockMvc.perform(
-                        get("/api/playlists")
-                                .param("keywordLike", "존재하지않는키워드")
-                                .param("limit", "20")
-                                .param("sortBy", "updatedAt")
-                                .param("sortDirection", "DESCENDING"))
+        mockMvc.perform(listPlaylists(owner, "updatedAt").param("keywordLike", "존재하지않는키워드"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0))
                 .andExpect(jsonPath("$.totalCount").value(0))
                 .andExpect(jsonPath("$.hasNext").value(false))
                 .andExpect(jsonPath("$.nextCursor").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("비로그인 상태에서 단건 및 목록 조회 시 401을 반환한다")
+    void getPlaylists_unauthenticatedReturnsUnauthorized() throws Exception {
+        User owner = saveUser("auth-owner@mopl.test", "작성자", null);
+        Playlist playlist =
+                savePlaylist(owner, "비로그인 차단 플리", "설명", 0L, Instant.parse("2026-12-28T15:00:00Z"));
+
+        mockMvc.perform(get("/api/playlists/{id}", playlist.getId()))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(
+                        get("/api/playlists")
+                                .param("limit", "20")
+                                .param("sortBy", "updatedAt")
+                                .param("sortDirection", "DESCENDING"))
+                .andExpect(status().isUnauthorized());
     }
 }

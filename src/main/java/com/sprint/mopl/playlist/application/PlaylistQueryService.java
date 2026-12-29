@@ -51,10 +51,17 @@ public class PlaylistQueryService implements PlaylistQueryUseCase {
                         CommonErrorType.INVALID_CURSOR,
                         Map.of("idAfter", "cursor 없이 idAfter만 사용할 수 없습니다"));
             }
-        } else if (PlaylistListRequest.SORT_BY_SUBSCRIBE_COUNT.equals(request.sortBy())) {
-            cursorSubscriberCount = parseLongCursor(request.cursor());
         } else {
-            cursorUpdatedAt = parseInstantCursor(request.cursor());
+            if (request.idAfter() == null) {
+                throw new MoplException(
+                        CommonErrorType.INVALID_CURSOR,
+                        Map.of("idAfter", "cursor와 idAfter는 함께 전달해야 합니다"));
+            }
+            if (PlaylistListRequest.SORT_BY_SUBSCRIBE_COUNT.equals(request.sortBy())) {
+                cursorSubscriberCount = parseLongCursor(request.cursor());
+            } else {
+                cursorUpdatedAt = parseInstantCursor(request.cursor());
+            }
         }
 
         List<Playlist> fetched =

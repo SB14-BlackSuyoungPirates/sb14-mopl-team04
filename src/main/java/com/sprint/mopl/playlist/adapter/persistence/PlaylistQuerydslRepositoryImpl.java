@@ -102,22 +102,16 @@ public class PlaylistQuerydslRepositoryImpl implements PlaylistQuerydslRepositor
             UUID idAfter,
             SortDirection sortDirection) {
         if (PlaylistListRequest.SORT_BY_SUBSCRIBE_COUNT.equals(sortBy)) {
-            if (cursorSubscriberCount == null) {
+            if (cursorSubscriberCount == null || idAfter == null) {
                 return null;
             }
             if (sortDirection == SortDirection.ASCENDING) {
-                if (idAfter == null) {
-                    return playlist.subscriberCount.gt(cursorSubscriberCount);
-                }
                 return playlist.subscriberCount
                         .gt(cursorSubscriberCount)
                         .or(
                                 playlist.subscriberCount
                                         .eq(cursorSubscriberCount)
                                         .and(playlist.id.gt(idAfter)));
-            }
-            if (idAfter == null) {
-                return playlist.subscriberCount.lt(cursorSubscriberCount);
             }
             return playlist.subscriberCount
                     .lt(cursorSubscriberCount)
@@ -127,19 +121,13 @@ public class PlaylistQuerydslRepositoryImpl implements PlaylistQuerydslRepositor
                                     .and(playlist.id.lt(idAfter)));
         }
 
-        if (cursorUpdatedAt == null) {
+        if (cursorUpdatedAt == null || idAfter == null) {
             return null;
         }
         if (sortDirection == SortDirection.ASCENDING) {
-            if (idAfter == null) {
-                return playlist.updatedAt.gt(cursorUpdatedAt);
-            }
             return playlist.updatedAt
                     .gt(cursorUpdatedAt)
                     .or(playlist.updatedAt.eq(cursorUpdatedAt).and(playlist.id.gt(idAfter)));
-        }
-        if (idAfter == null) {
-            return playlist.updatedAt.lt(cursorUpdatedAt);
         }
         return playlist.updatedAt
                 .lt(cursorUpdatedAt)

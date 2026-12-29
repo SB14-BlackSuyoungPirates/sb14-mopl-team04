@@ -4,11 +4,13 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sprint.mopl.global.config.SecurityConfig;
 import com.sprint.mopl.global.exception.GlobalExceptionHandler;
 import com.sprint.mopl.global.exception.SecurityErrorResponder;
+import com.sprint.mopl.support.WithLoginUser;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -64,6 +66,7 @@ class SpaForwardControllerTest {
                 "/swagger-ui/index",
                 "/v3/api-docs"
             })
+    @WithLoginUser
     @DisplayName("백엔드 전용 경로는 index.html로 가로채지 않고 404를 반환한다")
     void doNotForwardBackendRoutes(String path) throws Exception {
         mockMvc.perform(get(path)).andExpect(status().isNotFound());
@@ -85,8 +88,18 @@ class SpaForwardControllerTest {
     }
 
     @Test
+    @WithLoginUser
     @DisplayName("없는 API POST 요청은 index.html로 가로채지 않고 404를 반환한다")
     void doNotForwardApiPostRequest() throws Exception {
         mockMvc.perform(post("/api/non-existent").with(csrf())).andExpect(status().isNotFound());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api", "/api/non-existent", "/api/contents/unknown"})
+    @DisplayName("로그인하지 않고 API 경로를 부르면 401 JSON을 반환한다")
+    void anonymousApiRequestIsUnauthorized(String path) throws Exception {
+        mockMvc.perform(get(path))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.exceptionName").value("UNAUTHORIZED"));
     }
 }

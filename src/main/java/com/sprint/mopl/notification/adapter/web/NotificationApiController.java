@@ -49,7 +49,7 @@ public class NotificationApiController {
                 notificationQueryUseCase.getList(requireLoginUserId(loginUser), request));
     }
 
-    @Operation(summary = "알림 읽음 처리", description = "확인한 알림을 삭제해 목록에서 제거합니다.")
+    @Operation(summary = "알림 읽음 처리", description = "확인한 알림을 읽음 처리해 목록에서 제외합니다.")
     @ApiResponses({
         @ApiResponse(responseCode = "204", description = "읽음 처리 성공"),
         @ApiResponse(responseCode = "401", description = "인증 필요"),

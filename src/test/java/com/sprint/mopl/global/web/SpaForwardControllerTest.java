@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(SpaForwardController.class)
@@ -66,8 +67,9 @@ class SpaForwardControllerTest {
                 "/swagger-ui/index",
                 "/v3/api-docs"
             })
-    @WithLoginUser
     @DisplayName("백엔드 전용 경로는 index.html로 가로채지 않고 404를 반환한다")
+    // 로그인이 필요한 경로(/api/contents/*)는 비로그인이면 401이 먼저 나와, 포워딩 여부를 보려면 로그인 상태여야 함
+    @WithMockUser
     void doNotForwardBackendRoutes(String path) throws Exception {
         mockMvc.perform(get(path)).andExpect(status().isNotFound());
     }

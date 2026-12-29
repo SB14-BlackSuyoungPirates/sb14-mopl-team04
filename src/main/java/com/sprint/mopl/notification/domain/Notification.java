@@ -12,6 +12,9 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -42,4 +45,28 @@ public class Notification extends BaseEntity {
 
     @Column(name = "event_id", length = 100)
     private String eventId;
+
+    @Column(name = "read_at")
+    private Instant readAt; // null이면 안 읽은 알림
+
+    public static Notification create(User receiver, NotificationMessage message) {
+        Notification notification = new Notification();
+        notification.receiver = Objects.requireNonNull(receiver, "알림 수신자가 없습니다");
+        notification.title = message.title();
+        notification.content = message.content();
+        notification.level = message.level();
+        notification.eventId = message.eventId();
+        return notification;
+    }
+
+    public boolean isReceivedBy(UUID userId) {
+        return receiver.getId().equals(userId);
+    }
+
+    // 행을 지우면 eventId도 사라져 같은 이벤트의 알림이 다시 만들어지므로, 읽은 시각만 남김
+    public void markAsRead() {
+        if (readAt == null) {
+            readAt = Instant.now();
+        }
+    }
 }

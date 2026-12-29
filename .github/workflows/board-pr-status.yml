@@ -2,7 +2,7 @@ name: "[보드] PR 상태 자동 이동"
 
 on:
   pull_request:
-    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
+    types: [opened, reopened, edited, ready_for_review, converted_to_draft, synchronize, closed]
   issues:
     types: [closed]
 
@@ -110,6 +110,7 @@ jobs:
             const action = context.payload.action;
             if (action === 'closed' && pr.merged) return;
             if (action === 'edited' && (pr.state !== 'open' || !context.payload.changes?.body)) return;
+            if (action === 'synchronize' && pr.state !== 'open') return;
 
             let prStatus;
             let issueStatus;

@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.sprint.mopl.global.exception.MoplException;
+import com.sprint.mopl.global.exception.errortype.CommonErrorType;
 import com.sprint.mopl.user.adapter.persistence.UserJpaRepository;
 import com.sprint.mopl.user.application.provided.command.CreateUserCommand;
 import com.sprint.mopl.user.application.required.PasswordHasher;
@@ -15,6 +17,9 @@ import java.sql.SQLException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -101,6 +106,19 @@ class UserCommandServiceTest {
         given(userJpaRepository.saveAndFlush(any(User.class))).willThrow(unknown);
 
         assertThatThrownBy(() -> userCommandService.create(cmd)).isSameAs(unknown);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   ", "\t\n", "\u3000"})
+    @DisplayName("소셜 가입 시 이메일이 없거나 공백이면 DB 조회 전에 INVALID_REQUEST 예외를 던진다")
+    void createSocialUser_rejectsBlankEmail(String email) {
+        assertThatThrownBy(() -> userCommandService.createSocialUser(email, "닉네임", null))
+                .isInstanceOf(MoplException.class)
+                .extracting("errorType")
+                .isEqualTo(CommonErrorType.INVALID_REQUEST);
+
+        verifyNoInteractions(userJpaRepository);
     }
 
     @Test

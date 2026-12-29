@@ -1,0 +1,88 @@
+package com.sprint.mopl.playlist.adapter.web;
+
+import com.sprint.mopl.global.dto.CursorResponse;
+import com.sprint.mopl.global.exception.MoplException;
+import com.sprint.mopl.global.exception.errortype.CommonErrorType;
+import com.sprint.mopl.global.security.LoginUser;
+import com.sprint.mopl.global.type.SortDirection;
+import com.sprint.mopl.playlist.adapter.web.dto.request.PlaylistListRequest;
+import com.sprint.mopl.playlist.adapter.web.dto.response.PlaylistDto;
+import com.sprint.mopl.playlist.application.provided.query.PlaylistQueryUseCase;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@Tag(name = "플레이리스트", description = "플레이리스트 조회 API")
+@RestController
+@RequiredArgsConstructor
+@RequestMapping("/api/playlists")
+public class PlaylistApiController {
+
+    private final PlaylistQueryUseCase playlistQueryUseCase;
+
+    @GetMapping("/{playlistId}")
+    @Operation(summary = "플레이리스트 단건 조회", description = "플레이리스트 ID로 상세 정보와 포함된 콘텐츠 목록을 조회합니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "조회 성공"),
+        @ApiResponse(responseCode = "401", description = "인증 필요"),
+        @ApiResponse(responseCode = "404", description = "플레이리스트를 찾을 수 없음")
+    })
+    public ResponseEntity<PlaylistDto> getPlaylist(
+            @AuthenticationPrincipal LoginUser loginUser, @PathVariable UUID playlistId) {
+        return ResponseEntity.ok(
+                playlistQueryUseCase.getPlaylist(requireLoginUserId(loginUser), playlistId));
+    }
+
+    @GetMapping
+    @Operation(
+            summary = "플레이리스트 목록 조회",
+            description = "키워드·소유자·구독자 필터와 updatedAt/subscribeCount 커서 페이지네이션으로 플레이리스트 목록을 조회합니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "조회 성공"),
+        @ApiResponse(responseCode = "400", description = "잘못된 커서, 정렬 기준 또는 필수 파라미터 누락"),
+        @ApiResponse(responseCode = "401", description = "인증 필요")
+    })
+    public ResponseEntity<CursorResponse<PlaylistDto>> getPlaylists(
+            @AuthenticationPrincipal LoginUser loginUser,
+            @RequestParam(required = false) String keywordLike,
+            @RequestParam(required = false) UUID ownerIdEqual,
+            @RequestParam(required = false) UUID subscriberIdEqual,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) UUID idAfter,
+            @RequestParam @Min(1) @Max(100) int limit,
+            @RequestParam @NotBlank String sortBy,
+            @RequestParam SortDirection sortDirection) {
+        PlaylistListRequest request =
+                new PlaylistListRequest(
+                        keywordLike,
+                        ownerIdEqual,
+                        subscriberIdEqual,
+                        cursor,
+                        idAfter,
+                        limit,
+                        sortBy,
+                        sortDirection);
+        return ResponseEntity.ok(
+                playlistQueryUseCase.getPlaylists(requireLoginUserId(loginUser), request));
+    }
+
+    private UUID requireLoginUserId(LoginUser loginUser) {
+        if (loginUser == null) {
+            throw new MoplException(CommonErrorType.UNAUTHORIZED);
+        }
+        return loginUser.id();
+    }
+}

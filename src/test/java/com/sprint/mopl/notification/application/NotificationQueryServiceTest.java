@@ -41,7 +41,7 @@ class NotificationQueryServiceTest {
         Notification extra = notificationAt(BASE_TIME);
         when(repository.findPage(RECEIVER_ID, null, null, 3, SortDirection.DESCENDING))
                 .thenReturn(List.of(first, second, extra));
-        when(repository.countByReceiverId(RECEIVER_ID)).thenReturn(5L);
+        when(repository.countByReceiverIdAndReadAtIsNull(RECEIVER_ID)).thenReturn(5L);
 
         CursorResponse<NotificationDto> response =
                 service.getList(RECEIVER_ID, request(null, null, 2));

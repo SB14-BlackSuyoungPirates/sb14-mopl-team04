@@ -12,6 +12,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -68,7 +69,8 @@ public class ContentController {
         @ApiResponse(responseCode = "401", description = "인증 오류"),
         @ApiResponse(responseCode = "500", description = "서버 오류")
     })
-    public CursorResponse<ContentDto> findAll(@Valid ContentSearchRequest request) {
+    public CursorResponse<ContentDto> findAll(
+            @ParameterObject @Valid ContentSearchRequest request) {
 
         return contentUseCase.findAll(request);
     }

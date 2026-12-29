@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -22,6 +24,8 @@ import org.springframework.test.web.servlet.MockMvc;
 // 등록 API가 ADMIN 전용이라 테스트 데이터는 DB에 직접 넣는다
 @IntegrationTest
 @AutoConfigureMockMvc
+// 조회는 로그인한 사용자면 누구나 가능 — 기본은 일반 사용자(USER)로 요청
+@WithMockUser
 class ContentFindIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
@@ -61,11 +65,14 @@ class ContentFindIntegrationTest {
     }
 
     @Test
-    @DisplayName("조회는 로그인 없이도 된다 — ADMIN 제한은 등록(POST)에만 적용")
-    void allowsAnonymous() throws Exception {
+    @WithAnonymousUser
+    @DisplayName("비로그인이면 401 UNAUTHORIZED다")
+    void rejectsAnonymous() throws Exception {
         UUID id = insertContent("인셉션");
 
-        mockMvc.perform(get("/api/contents/{contentId}", id)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/contents/{contentId}", id))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.exceptionName").value("UNAUTHORIZED"));
     }
 
     @Test

@@ -150,8 +150,20 @@ class ContentControllerTest {
 
         @Test
         @WithAnonymousUser
-        @DisplayName("로그인하지 않아도 조회할 수 있다")
-        void allowsAnonymous() throws Exception {
+        @DisplayName("비로그인이면 401이고 UseCase를 부르지 않는다")
+        void rejectsAnonymous() throws Exception {
+            mockMvc.perform(get("/api/contents?" + REQUIRED))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.exceptionName").value("UNAUTHORIZED"));
+
+            then(contentUseCase).should(never()).findAll(any());
+        }
+
+        // 등록과 달리 조회는 역할을 따지지 않는다
+        @Test
+        @WithMockUser(roles = "USER")
+        @DisplayName("관리자가 아닌 일반 사용자도 조회할 수 있다")
+        void allowsUser() throws Exception {
             mockMvc.perform(get("/api/contents?" + REQUIRED)).andExpect(status().isOk());
         }
 
@@ -193,7 +205,13 @@ class ContentControllerTest {
                     Arguments.of(
                             "sortDirection이 없는 값", "limit=10&sortBy=createdAt&sortDirection=UP"),
                     Arguments.of("typeEqual이 없는 값", REQUIRED + "&typeEqual=book"),
-                    Arguments.of("idAfter가 UUID가 아님", REQUIRED + "&idAfter=not-a-uuid"));
+                    Arguments.of("idAfter가 UUID가 아님", REQUIRED + "&idAfter=not-a-uuid"),
+                    // cursor와 idAfter는 한 쌍이어야 위치를 가리킬 수 있다
+                    Arguments.of(
+                            "cursor만 있고 idAfter 없음", REQUIRED + "&cursor=2026-12-01T00:00:00Z"),
+                    Arguments.of(
+                            "idAfter만 있고 cursor 없음",
+                            REQUIRED + "&idAfter=00000000-0000-0000-0000-000000000001"));
         }
     }
 
@@ -440,6 +458,26 @@ class ContentControllerTest {
             mockMvc.perform(get("/api/contents/{contentId}", id))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.exceptionName").value("CONTENT_NOT_FOUND"));
+        }
+
+        @Test
+        @WithAnonymousUser
+        @DisplayName("비로그인이면 401이고 UseCase를 부르지 않는다")
+        void rejectsAnonymous() throws Exception {
+            mockMvc.perform(get("/api/contents/{contentId}", UUID.randomUUID()))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.exceptionName").value("UNAUTHORIZED"));
+
+            then(contentUseCase).should(never()).find(any());
+        }
+
+        // 등록과 달리 조회는 역할을 따지지 않는다
+        @Test
+        @WithMockUser(roles = "USER")
+        @DisplayName("관리자가 아닌 일반 사용자도 조회할 수 있다")
+        void allowsUser() throws Exception {
+            mockMvc.perform(get("/api/contents/{contentId}", UUID.randomUUID()))
+                    .andExpect(status().isOk());
         }
 
         @Test

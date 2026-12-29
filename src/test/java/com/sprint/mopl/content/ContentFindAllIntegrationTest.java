@@ -28,6 +28,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.context.support.WithAnonymousUser;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -36,6 +38,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 // 등록 API가 ADMIN 전용이라 테스트 데이터는 DB에 직접 넣는다
 @IntegrationTest
 @AutoConfigureMockMvc
+// 조회는 로그인한 사용자면 누구나 가능 — 기본은 일반 사용자(USER)로 요청
+@WithMockUser
 class ContentFindAllIntegrationTest {
 
     private static final String LATEST_FIRST = "&sortBy=createdAt&sortDirection=DESCENDING";
@@ -51,6 +55,17 @@ class ContentFindAllIntegrationTest {
     @AfterEach
     void tearDown() {
         databaseCleaner.clean();
+    }
+
+    @Test
+    @WithAnonymousUser
+    @DisplayName("비로그인이면 401 UNAUTHORIZED다")
+    void rejectsAnonymous() throws Exception {
+        insertContent("인셉션", BASE);
+
+        mockMvc.perform(get("/api/contents?limit=10" + LATEST_FIRST))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.exceptionName").value("UNAUTHORIZED"));
     }
 
     @Test
@@ -687,32 +702,27 @@ class ContentFindAllIntegrationTest {
         }
 
         // 커서는 정렬값(cursor)과 id(idAfter)가 한 쌍이어야 위치를 가리킬 수 있다
+        // 한쪽만 온 요청을 조용히 넘기면 같은 첫 페이지가 반복되므로 400으로 알려 준다
         @Test
-        @DisplayName("cursor만 있고 idAfter가 없으면 커서 없이 처음부터 준다")
-        void ignoresCursorWithoutIdAfter() throws Exception {
-            for (int i = 1; i <= 3; i++) {
-                insertContent(i + "번", BASE.plusSeconds(i));
-            }
+        @DisplayName("cursor만 있고 idAfter가 없으면 400이다")
+        void rejectsCursorWithoutIdAfter() throws Exception {
+            insertContent("1번", BASE.plusSeconds(1));
 
             mockMvc.perform(
                             get("/api/contents?limit=2" + LATEST_FIRST)
                                     .param("cursor", BASE.plusSeconds(2).toString()))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data[*].title", Matchers.contains("3번", "2번")));
+                    .andExpect(status().isBadRequest());
         }
 
         @Test
-        @DisplayName("idAfter만 있고 cursor가 없으면 커서 없이 처음부터 준다")
-        void ignoresIdAfterWithoutCursor() throws Exception {
-            for (int i = 1; i <= 3; i++) {
-                insertContent(i + "번", BASE.plusSeconds(i));
-            }
+        @DisplayName("idAfter만 있고 cursor가 없으면 400이다")
+        void rejectsIdAfterWithoutCursor() throws Exception {
+            insertContent("1번", BASE.plusSeconds(1));
 
             mockMvc.perform(
                             get("/api/contents?limit=2" + LATEST_FIRST)
                                     .param("idAfter", ID_1.toString()))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data[*].title", Matchers.contains("3번", "2번")));
+                    .andExpect(status().isBadRequest());
         }
 
         @Test
@@ -731,7 +741,17 @@ class ContentFindAllIntegrationTest {
         }
 
         @ParameterizedTest(name = "sortBy={0}, cursor={1}")
-        @CsvSource({"createdAt,어제", "watcherCount,많이", "rate,높음", "watcherCount,1.5"})
+        // NaN·Infinity는 Double로 바꿀 때 예외가 나지 않아 따로 걸러야 한다
+        @CsvSource({
+            "createdAt,어제",
+            "watcherCount,많이",
+            "watcherCount,1.5",
+            "watcherCount,NaN",
+            "rate,높음",
+            "rate,NaN",
+            "rate,Infinity",
+            "rate,-Infinity"
+        })
         @DisplayName("cursor가 정렬 기준에 맞는 형식이 아니면 400이다")
         void rejectsMalformedCursor(String sortBy, String cursor) throws Exception {
             mockMvc.perform(

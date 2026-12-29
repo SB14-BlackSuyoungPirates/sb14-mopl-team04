@@ -102,7 +102,7 @@ public class ContentQuerydslRepositoryImpl implements ContentQuerydslRepository 
             return switch (request.sortBy()) {
                 case "createdAt" -> after(content.createdAt, Instant.parse(cursor), request);
                 case "watcherCount" -> after(content.watcherCount, Long.valueOf(cursor), request);
-                case "rate" -> after(content.averageRating, Double.valueOf(cursor), request);
+                case "rate" -> after(content.averageRating, parseRate(cursor), request);
                 default -> throw new IllegalArgumentException("지원하지 않는 정렬: " + request.sortBy());
             };
         } catch (DateTimeParseException | NumberFormatException e) {
@@ -122,5 +122,13 @@ public class ContentQuerydslRepositoryImpl implements ContentQuerydslRepository 
                 ascending ? content.id.gt(request.idAfter()) : content.id.lt(request.idAfter());
 
         return beyond.or(same.and(nextId));
+    }
+
+    private Double parseRate(String cursor) {
+        double value = Double.parseDouble(cursor);
+        if (!Double.isFinite(value)) {
+            throw new NumberFormatException("유한한 숫자가 아닌 평점 커서: " + cursor);
+        }
+        return value;
     }
 }

@@ -37,6 +37,11 @@ public class SseService implements SseSubscribeUseCase, SseSendUseCase {
     }
 
     @Override
+    public void unsubscribe(UUID userId, SseEmitter emitter) {
+        sseEmitterRepository.delete(userId, emitter);
+    }
+
+    @Override
     public void send(UUID receiverId, SseEventType type, UUID eventId, Object data) {
         for (SseEmitter emitter : sseEmitterRepository.findAllByUserId(receiverId)) {
             sendTo(

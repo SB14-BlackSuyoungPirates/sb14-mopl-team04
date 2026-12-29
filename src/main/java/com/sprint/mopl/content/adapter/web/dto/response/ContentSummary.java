@@ -1,5 +1,6 @@
 package com.sprint.mopl.content.adapter.web.dto.response;
 
+import com.sprint.mopl.content.domain.Content;
 import com.sprint.mopl.global.type.ContentType;
 import java.util.List;
 import java.util.UUID;
@@ -12,4 +13,18 @@ public record ContentSummary(
         String thumbnailUrl, // 썸네일 이미지 URL
         List<String> tags, // 콘텐츠 태그 목록
         double averageRating, // 평균 평점
-        int reviewCount) {} // 리뷰 개수
+        int reviewCount // 리뷰 개수
+        ) {
+
+    public static ContentSummary from(Content content) {
+        return new ContentSummary(
+                content.getId(),
+                content.getType(),
+                content.getTitle(),
+                content.getDescription(),
+                content.getThumbnailUrl(),
+                List.copyOf(content.getTags()),
+                content.getAverageRating(),
+                content.getReviewCount());
+    }
+}

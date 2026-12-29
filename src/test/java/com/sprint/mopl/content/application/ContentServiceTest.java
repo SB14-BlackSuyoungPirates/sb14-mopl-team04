@@ -13,6 +13,7 @@ import com.sprint.mopl.content.adapter.persistence.ContentRepository;
 import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
 import com.sprint.mopl.content.adapter.web.dto.request.ContentSearchRequest;
 import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
+import com.sprint.mopl.content.adapter.web.dto.response.ContentSummary;
 import com.sprint.mopl.content.application.required.ThumbnailStorage;
 import com.sprint.mopl.content.domain.Content;
 import com.sprint.mopl.content.domain.ContentSource;
@@ -21,7 +22,9 @@ import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.type.ContentType;
 import com.sprint.mopl.global.type.SortDirection;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -433,6 +436,82 @@ class ContentServiceTest {
             ReflectionTestUtils.setField(
                     content, "createdAt", Instant.parse("2026-12-01T00:00:00Z"));
             return content;
+        }
+    }
+
+    @Nested
+    @DisplayName("다른 도메인용 조회 — 존재 확인, ID별 요약 일괄 조회")
+    class PublicPort {
+
+        // Content에는 @SQLRestriction이 없어 기본 existsById는 논리 삭제된 행도 있다고 답한다
+        @Test
+        @DisplayName("존재 확인은 삭제되지 않은 콘텐츠만 세는 조회를 쓴다")
+        void existsByIdExcludesSoftDeleted() {
+            UUID id = UUID.randomUUID();
+            given(contentRepository.existsByIdAndDeletedAtIsNull(id)).willReturn(true);
+
+            assertThat(contentService.existsById(id)).isTrue();
+
+            then(contentRepository).should(never()).existsById(any());
+        }
+
+        @Test
+        @DisplayName("ID가 없으면(null·빈 목록) 저장소를 부르지 않고 빈 결과를 준다")
+        void returnsEmptyWithoutQueryWhenNoIds() {
+            assertThat(contentService.getSummariesByIds(null)).isEmpty();
+            assertThat(contentService.getSummariesByIds(List.of())).isEmpty();
+
+            then(contentRepository).shouldHaveNoInteractions();
+        }
+
+        @Test
+        @DisplayName("같은 ID가 여러 번 와도 저장소에는 한 번씩만 넘긴다")
+        void removesDuplicateIdsBeforeQuery() {
+            UUID id = UUID.randomUUID();
+            given(contentRepository.findAllByIdInAndDeletedAtIsNull(any())).willReturn(List.of());
+
+            contentService.getSummariesByIds(List.of(id, id, id));
+
+            ArgumentCaptor<Collection<UUID>> captor = ArgumentCaptor.captor();
+            then(contentRepository).should().findAllByIdInAndDeletedAtIsNull(captor.capture());
+            assertThat(captor.getValue()).containsExactly(id);
+        }
+
+        @Test
+        @DisplayName("찾은 콘텐츠를 요약으로 바꿔 ID로 찾을 수 있게 돌려준다")
+        void mapsFoundContentsById() {
+            UUID id = UUID.randomUUID();
+            Content content =
+                    Content.createManual(
+                            ContentType.movie, "인셉션", "꿈속의 꿈", UPLOADED_URL, Set.of("SF", "스릴러"));
+            ReflectionTestUtils.setField(content, "id", id);
+            ReflectionTestUtils.setField(content, "averageRating", 4.5);
+            ReflectionTestUtils.setField(content, "reviewCount", 10);
+            given(contentRepository.findAllByIdInAndDeletedAtIsNull(any()))
+                    .willReturn(List.of(content));
+
+            Map<UUID, ContentSummary> result = contentService.getSummariesByIds(List.of(id));
+
+            assertThat(result).containsOnlyKeys(id);
+            ContentSummary summary = result.get(id);
+            assertThat(summary.id()).isEqualTo(id);
+            assertThat(summary.type()).isEqualTo(ContentType.movie);
+            assertThat(summary.title()).isEqualTo("인셉션");
+            assertThat(summary.description()).isEqualTo("꿈속의 꿈");
+            assertThat(summary.thumbnailUrl()).isEqualTo(UPLOADED_URL);
+            assertThat(summary.tags()).containsExactlyInAnyOrder("SF", "스릴러");
+            assertThat(summary.averageRating()).isEqualTo(4.5);
+            assertThat(summary.reviewCount()).isEqualTo(10);
+        }
+
+        // 저장소가 논리 삭제된 것과 없는 ID를 빼고 주므로, 결과에도 그 ID는 없어야 한다
+        @Test
+        @DisplayName("저장소가 찾지 못한 ID는 결과에 넣지 않는다")
+        void omitsIdsNotFound() {
+            UUID missing = UUID.randomUUID();
+            given(contentRepository.findAllByIdInAndDeletedAtIsNull(any())).willReturn(List.of());
+
+            assertThat(contentService.getSummariesByIds(List.of(missing))).isEmpty();
         }
     }
 

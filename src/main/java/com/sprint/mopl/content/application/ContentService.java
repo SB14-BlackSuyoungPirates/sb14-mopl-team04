@@ -4,14 +4,18 @@ import com.sprint.mopl.content.adapter.persistence.ContentRepository;
 import com.sprint.mopl.content.adapter.web.dto.request.ContentCreateRequest;
 import com.sprint.mopl.content.adapter.web.dto.request.ContentSearchRequest;
 import com.sprint.mopl.content.adapter.web.dto.response.ContentDto;
+import com.sprint.mopl.content.adapter.web.dto.response.ContentSummary;
 import com.sprint.mopl.content.application.provided.ContentUseCase;
 import com.sprint.mopl.content.application.required.ThumbnailStorage;
 import com.sprint.mopl.content.domain.Content;
 import com.sprint.mopl.content.domain.exception.ContentErrorType;
 import com.sprint.mopl.global.dto.CursorResponse;
 import com.sprint.mopl.global.exception.MoplException;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -90,6 +94,29 @@ public class ContentService implements ContentUseCase {
                 totalCount,
                 request.sortBy(),
                 request.sortDirection());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsById(UUID contentId) {
+        return contentRepository.existsByIdAndDeletedAtIsNull(contentId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, ContentSummary> getSummariesByIds(Collection<UUID> contentIds) {
+        if (contentIds == null || contentIds.isEmpty()) {
+            return Map.of();
+        }
+
+        List<Content> contents =
+                contentRepository.findAllByIdInAndDeletedAtIsNull(new HashSet<>(contentIds));
+
+        Map<UUID, ContentSummary> result = new HashMap<>();
+        for (Content content : contents) {
+            result.put(content.getId(), ContentSummary.from(content));
+        }
+        return result;
     }
 
     private void deleteThumbnailOnRollback(String thumbnail) {

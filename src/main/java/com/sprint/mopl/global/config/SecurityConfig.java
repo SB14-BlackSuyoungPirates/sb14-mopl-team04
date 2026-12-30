@@ -1,7 +1,11 @@
 package com.sprint.mopl.global.config;
 
+import com.sprint.mopl.auth.adapter.security.JwtAuthenticationFilter;
+import com.sprint.mopl.auth.application.provided.AuthTokenUseCase;
 import com.sprint.mopl.global.exception.SecurityErrorResponder;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -9,13 +13,14 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
-// Security 기본 설정 — 모든 요청 허용 (JWT 인증·인가 및 쿠키 기반 CSRF 보호는 인증 도메인에서 구현)
 @Configuration
 @RequiredArgsConstructor
 public class SecurityConfig {
 
     private final SecurityErrorResponder securityErrorResponder;
+    private final ObjectProvider<AuthTokenUseCase> authTokenUseCaseProvider;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -28,14 +33,48 @@ public class SecurityConfig {
                         ex.authenticationEntryPoint(securityErrorResponder)
                                 .accessDeniedHandler(securityErrorResponder))
                 .authorizeHttpRequests(auth ->
-                        auth.requestMatchers(HttpMethod.POST, "/api/contents")
+                        auth.dispatcherTypeMatchers(
+                                        DispatcherType.FORWARD,
+                                        DispatcherType.ERROR,
+                                        DispatcherType.ASYNC)
+                                .permitAll()
+                                .requestMatchers(
+                                        HttpMethod.POST,
+                                        "/api/auth/sign-in",
+                                        "/api/auth/sign-out",
+                                        "/api/auth/refresh",
+                                        "/api/auth/reset-password",
+                                        "/api/users")
+                                .permitAll()
+                                .requestMatchers(HttpMethod.GET, "/api/auth/csrf-token")
+                                .permitAll()
+                                .requestMatchers(
+                                        "/ws/**",
+                                        "/oauth2/**",
+                                        "/login/oauth2/**",
+                                        "/actuator/health",
+                                        "/swagger-ui/**",
+                                        "/swagger-ui.html",
+                                        "/v3/api-docs/**")
+                                .permitAll()
+                                .requestMatchers(HttpMethod.GET, "/api/users")
                                 .hasRole("ADMIN")
-                                .requestMatchers(HttpMethod.GET, "/api/contents", "/api/contents/*")
+                                .requestMatchers(
+                                        HttpMethod.PATCH,
+                                        "/api/users/*/role",
+                                        "/api/users/*/locked")
+                                .hasRole("ADMIN")
+                                .requestMatchers(HttpMethod.POST, "/api/contents")
+                                .hasRole("ADMIN")
+                                .requestMatchers("/api/**")
                                 .authenticated()
                                 .anyRequest()
                                 .permitAll());
 
-        // TODO: 인증 도메인에서 JWT 인증 필터와 쿠키 기반 CSRF 보호를 여기에 등록
+        authTokenUseCaseProvider.ifAvailable(authTokenUseCase ->
+                http.addFilterBefore(
+                        new JwtAuthenticationFilter(authTokenUseCase),
+                        UsernamePasswordAuthenticationFilter.class));
         return http.build();
     }
 }

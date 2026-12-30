@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.sprint.mopl.support.DatabaseCleaner;
 import com.sprint.mopl.support.IntegrationTest;
+import com.sprint.mopl.support.WithLoginUser;
 import com.sprint.mopl.user.application.provided.UserUseCase;
 import com.sprint.mopl.user.domain.User;
 import java.util.UUID;
@@ -41,6 +42,7 @@ class UserSignUpIntegrationTest {
 
     @Test
     @DisplayName("회원가입은 201과 함께 비밀번호 없이 응답하고, 발급된 ID로 단건 조회하면 200이다")
+    @WithLoginUser
     void signUpAndGetUser() throws Exception {
         String body =
                 """
@@ -99,6 +101,7 @@ class UserSignUpIntegrationTest {
 
     @Test
     @DisplayName("존재하지 않는 사용자를 단건 조회하면 404를 반환한다")
+    @WithLoginUser
     void getUser_returns404WhenNotFound() throws Exception {
         mockMvc.perform(get("/api/users/{userId}", UUID.randomUUID()))
                 .andExpect(status().isNotFound());

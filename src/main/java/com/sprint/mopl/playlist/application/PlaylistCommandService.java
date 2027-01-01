@@ -64,7 +64,7 @@ public class PlaylistCommandService implements PlaylistCommandUseCase {
 
     private Playlist findPlaylistOrThrow(UUID playlistId) {
         return playlistJpaRepository
-                .findWithOwnerById(playlistId)
+                .findByIdForUpdate(playlistId)
                 .orElseThrow(() ->
                         new MoplException(
                                 PlaylistErrorType.PLAYLIST_NOT_FOUND,

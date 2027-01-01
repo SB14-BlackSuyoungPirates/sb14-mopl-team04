@@ -1,7 +1,7 @@
 package com.sprint.mopl.playlist.adapter.web.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 public record PlaylistCreateRequest(
-        @NotBlank String title, // 플레이리스트 제목
-        @NotBlank String description) {} // 플레이리스트 설명
+        @NotBlank @Size(max = 100) String title, @NotBlank @Size(max = 500) String description) {}

@@ -66,6 +66,21 @@ class PlaylistTest {
                 .isInstanceOf(MoplException.class)
                 .extracting("errorType")
                 .isEqualTo(CommonErrorType.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> Playlist.create(owner, "\u0000", "설명"))
+                .isInstanceOf(MoplException.class)
+                .extracting("errorType")
+                .isEqualTo(CommonErrorType.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> Playlist.create(owner, "가\u0000나", "설명"))
+                .isInstanceOf(MoplException.class)
+                .extracting("errorType")
+                .isEqualTo(CommonErrorType.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> Playlist.create(owner, "\u0001", "설명"))
+                .isInstanceOf(MoplException.class)
+                .extracting("errorType")
+                .isEqualTo(CommonErrorType.INVALID_REQUEST);
     }
 
     @Test

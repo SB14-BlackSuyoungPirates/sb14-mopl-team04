@@ -16,8 +16,10 @@ import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.DynamicUpdate;
 
 @Entity
+@DynamicUpdate
 @Table(name = "playlists")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -70,11 +72,15 @@ public class Playlist extends BaseUpdatableEntity {
     }
 
     private static String validateText(String value, String field, int maxLength) {
-        if (value == null || value.isBlank()) {
+        if (value == null || value.indexOf('\0') >= 0) {
+            throw new MoplException(
+                    CommonErrorType.INVALID_REQUEST, Map.of(field, field + " 값이 유효하지 않습니다"));
+        }
+        String trimmed = value.trim();
+        if (trimmed.isBlank()) {
             throw new MoplException(
                     CommonErrorType.INVALID_REQUEST, Map.of(field, field + " 값은 비어 있을 수 없습니다"));
         }
-        String trimmed = value.trim();
         if (trimmed.length() > maxLength) {
             throw new MoplException(
                     CommonErrorType.INVALID_REQUEST,

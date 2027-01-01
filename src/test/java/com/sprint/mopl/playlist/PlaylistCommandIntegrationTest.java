@@ -23,8 +23,13 @@ import com.sprint.mopl.support.IntegrationTest;
 import com.sprint.mopl.user.domain.User;
 import jakarta.persistence.EntityManager;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -377,5 +382,149 @@ class PlaylistCommandIntegrationTest {
                 .andExpect(status().isOk());
 
         assertThat(applicationEvents.stream(PlaylistCreatedEvent.class).toList()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("생성·수정 시 널 문자(\\u0000)나 제어 문자만 있으면 400을 반환하고 500이 나지 않는다")
+    void createAndUpdate_rejectNullAndControlCharacters() throws Exception {
+        User owner = saveUser("ctrl-owner@mopl.test", "제어문자유저");
+        Playlist playlist = savePlaylist(owner, "정상 제목", "정상 설명");
+
+        for (String payload :
+                List.of(
+                        "{\"title\":\"\\u0000\",\"description\":\"설명\"}",
+                        "{\"title\":\"가\\u0000나\",\"description\":\"설명\"}",
+                        "{\"title\":\"\\u0001\",\"description\":\"설명\"}",
+                        "{\"title\":\"제목\",\"description\":\"가\\u0000나\"}")) {
+            mockMvc.perform(
+                            post("/api/playlists")
+                                    .with(user(loginUser(owner)))
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(payload))
+                    .andExpect(status().isBadRequest());
+        }
+
+        for (String payload :
+                List.of(
+                        "{\"title\":\"\\u0000\"}",
+                        "{\"title\":\"가\\u0000나\"}",
+                        "{\"title\":\"\\u0001\"}",
+                        "{\"description\":\"가\\u0000나\"}")) {
+            mockMvc.perform(
+                            patch("/api/playlists/{id}", playlist.getId())
+                                    .with(user(loginUser(owner)))
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(payload))
+                    .andExpect(status().isBadRequest());
+        }
+
+        Map<String, Object> row =
+                jdbcTemplate.queryForMap(
+                        "SELECT title, description FROM playlists WHERE id = ?", playlist.getId());
+        assertThat(row.get("title")).isEqualTo("정상 제목");
+        assertThat(row.get("description")).isEqualTo("정상 설명");
+    }
+
+    @Test
+    @DisplayName("동시 PATCH 요청이 서로 다른 필드를 수정해도 양쪽 변경이 모두 유지된다")
+    void updatePlaylist_concurrentPartialUpdatesPreserveBothFields() throws Exception {
+        User owner = saveUser("concurrent-patch@mopl.test", "동시수정유저");
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 5; round++) {
+                Playlist playlist = savePlaylist(owner, "원래 제목 " + round, "원래 설명 " + round);
+                String newTitle = "새 제목 " + round;
+                String newDescription = "새 설명 " + round;
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+
+                Future<Integer> titleFuture =
+                        executor.submit(() -> {
+                            ready.countDown();
+                            start.await();
+                            return mockMvc.perform(
+                                            patch("/api/playlists/{id}", playlist.getId())
+                                                    .with(user(loginUser(owner)))
+                                                    .contentType(MediaType.APPLICATION_JSON)
+                                                    .content("{\"title\":\"" + newTitle + "\"}"))
+                                    .andReturn()
+                                    .getResponse()
+                                    .getStatus();
+                        });
+
+                Future<Integer> descFuture =
+                        executor.submit(() -> {
+                            ready.countDown();
+                            start.await();
+                            return mockMvc.perform(
+                                            patch("/api/playlists/{id}", playlist.getId())
+                                                    .with(user(loginUser(owner)))
+                                                    .contentType(MediaType.APPLICATION_JSON)
+                                                    .content(
+                                                            "{\"description\":\""
+                                                                    + newDescription
+                                                                    + "\"}"))
+                                    .andReturn()
+                                    .getResponse()
+                                    .getStatus();
+                        });
+
+                ready.await();
+                start.countDown();
+                assertThat(titleFuture.get()).isEqualTo(200);
+                assertThat(descFuture.get()).isEqualTo(200);
+
+                Map<String, Object> row =
+                        jdbcTemplate.queryForMap(
+                                "SELECT title, description FROM playlists WHERE id = ?",
+                                playlist.getId());
+                assertThat(row.get("title")).isEqualTo(newTitle);
+                assertThat(row.get("description")).isEqualTo(newDescription);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("같은 플레이리스트에 동시 DELETE 요청이 와도 500 없이 200과 404로 처리된다")
+    void deletePlaylist_concurrentDeletesReturn200And404() throws Exception {
+        User owner = saveUser("concurrent-del@mopl.test", "동시삭제유저");
+        Playlist playlist = savePlaylist(owner, "동시 삭제 플리", "설명");
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+
+            Future<Integer> first =
+                    executor.submit(() -> {
+                        ready.countDown();
+                        start.await();
+                        return mockMvc.perform(
+                                        delete("/api/playlists/{id}", playlist.getId())
+                                                .with(user(loginUser(owner))))
+                                .andReturn()
+                                .getResponse()
+                                .getStatus();
+                    });
+
+            Future<Integer> second =
+                    executor.submit(() -> {
+                        ready.countDown();
+                        start.await();
+                        return mockMvc.perform(
+                                        delete("/api/playlists/{id}", playlist.getId())
+                                                .with(user(loginUser(owner))))
+                                .andReturn()
+                                .getResponse()
+                                .getStatus();
+                    });
+
+            ready.await();
+            start.countDown();
+            assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder(200, 404);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }

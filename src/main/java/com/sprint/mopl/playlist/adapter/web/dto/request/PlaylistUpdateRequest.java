@@ -1,5 +1,6 @@
 package com.sprint.mopl.playlist.adapter.web.dto.request;
 
+import jakarta.validation.constraints.Size;
+
 public record PlaylistUpdateRequest(
-        String title, // 플레이리스트 제목
-        String description) {} // 플레이리스트 설명
+        @Size(max = 100) String title, @Size(max = 500) String description) {}

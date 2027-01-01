@@ -5,33 +5,88 @@ import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.exception.errortype.CommonErrorType;
 import com.sprint.mopl.global.security.LoginUser;
 import com.sprint.mopl.global.type.SortDirection;
+import com.sprint.mopl.playlist.adapter.web.dto.request.PlaylistCreateRequest;
 import com.sprint.mopl.playlist.adapter.web.dto.request.PlaylistListRequest;
+import com.sprint.mopl.playlist.adapter.web.dto.request.PlaylistUpdateRequest;
 import com.sprint.mopl.playlist.adapter.web.dto.response.PlaylistDto;
+import com.sprint.mopl.playlist.application.provided.command.PlaylistCommandUseCase;
 import com.sprint.mopl.playlist.application.provided.query.PlaylistQueryUseCase;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "플레이리스트", description = "플레이리스트 조회 API")
+@Tag(name = "플레이리스트", description = "플레이리스트 CRUD 및 조회 API")
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/playlists")
 public class PlaylistApiController {
 
+    private final PlaylistCommandUseCase playlistCommandUseCase;
     private final PlaylistQueryUseCase playlistQueryUseCase;
+
+    @PostMapping
+    @Operation(summary = "플레이리스트 생성", description = "새 플레이리스트를 생성하고 팔로워 알림 이벤트를 발행합니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "201", description = "생성 성공"),
+        @ApiResponse(responseCode = "400", description = "잘못된 요청 (제목·설명 누락 또는 길이 초과)"),
+        @ApiResponse(responseCode = "401", description = "인증 필요")
+    })
+    public ResponseEntity<PlaylistDto> createPlaylist(
+            @AuthenticationPrincipal LoginUser loginUser,
+            @Valid @RequestBody PlaylistCreateRequest request) {
+        PlaylistDto created = playlistCommandUseCase.create(requireLoginUserId(loginUser), request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @PatchMapping("/{playlistId}")
+    @Operation(summary = "플레이리스트 수정", description = "소유자가 플레이리스트 제목 또는 설명을 수정합니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "수정 성공"),
+        @ApiResponse(responseCode = "400", description = "잘못된 요청 (공백 또는 길이 초과)"),
+        @ApiResponse(responseCode = "401", description = "인증 필요"),
+        @ApiResponse(responseCode = "403", description = "플레이리스트 소유자가 아님"),
+        @ApiResponse(responseCode = "404", description = "플레이리스트를 찾을 수 없음")
+    })
+    public ResponseEntity<PlaylistDto> updatePlaylist(
+            @AuthenticationPrincipal LoginUser loginUser,
+            @PathVariable UUID playlistId,
+            @Valid @RequestBody PlaylistUpdateRequest request) {
+        return ResponseEntity.ok(
+                playlistCommandUseCase.update(requireLoginUserId(loginUser), playlistId, request));
+    }
+
+    @DeleteMapping("/{playlistId}")
+    @Operation(summary = "플레이리스트 삭제", description = "소유자가 플레이리스트와 연관 구독·콘텐츠 매핑을 함께 삭제합니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "삭제 성공"),
+        @ApiResponse(responseCode = "401", description = "인증 필요"),
+        @ApiResponse(responseCode = "403", description = "플레이리스트 소유자가 아님"),
+        @ApiResponse(responseCode = "404", description = "플레이리스트를 찾을 수 없음")
+    })
+    public ResponseEntity<Void> deletePlaylist(
+            @AuthenticationPrincipal LoginUser loginUser, @PathVariable UUID playlistId) {
+        playlistCommandUseCase.delete(requireLoginUserId(loginUser), playlistId);
+        return ResponseEntity.ok().build();
+    }
 
     @GetMapping("/{playlistId}")
     @Operation(summary = "플레이리스트 단건 조회", description = "플레이리스트 ID로 상세 정보와 포함된 콘텐츠 목록을 조회합니다.")

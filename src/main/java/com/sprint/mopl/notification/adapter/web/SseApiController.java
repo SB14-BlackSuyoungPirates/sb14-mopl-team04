@@ -55,13 +55,23 @@ public class SseApiController {
     }
 
     // 첫 이벤트는 이 메서드가 반환된 뒤에 전송되는데, 그때 실패하면 스프링이 SseEmitter의 정리 콜백을 등록하지 않아
-    // 끊긴 연결이 저장소에 계속 남음. 그래서 성공·실패와 관계없이 요청이 끝나면 불리는 콜백으로도 정리함
+    // 끊긴 연결이 저장소에 계속 남음. 그래서 요청 쪽 콜백으로도 정리함
+    // - postProcess: 전송 실패처럼 비동기 처리 결과가 정해졌을 때 (이때 afterCompletion은 안 불릴 수 있음)
+    // - afterCompletion: 만료·정상 종료로 요청이 끝났을 때
     private void cleanUpWhenRequestEnds(
             HttpServletRequest request, UUID userId, SseEmitter emitter) {
         WebAsyncUtils.getAsyncManager(request)
                 .registerDeferredResultInterceptor(
                         emitter,
                         new DeferredResultProcessingInterceptor() {
+                            @Override // ← 추가
+                            public <T> void postProcess(
+                                    NativeWebRequest webRequest,
+                                    DeferredResult<T> result,
+                                    Object concurrentResult) {
+                                sseSubscribeUseCase.unsubscribe(userId, emitter);
+                            }
+
                             @Override
                             public <T> void afterCompletion(
                                     NativeWebRequest webRequest, DeferredResult<T> result) {

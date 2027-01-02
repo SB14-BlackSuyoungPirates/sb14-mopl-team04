@@ -27,4 +27,12 @@ public interface PlaylistContentJpaRepository extends JpaRepository<PlaylistCont
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("delete from PlaylistContent pc where pc.playlist.id = :playlistId")
     int deleteAllByPlaylistId(@Param("playlistId") UUID playlistId);
+
+    boolean existsByPlaylistIdAndContentId(UUID playlistId, UUID contentId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            "delete from PlaylistContent pc where pc.playlist.id = :playlistId and pc.content.id = :contentId")
+    int deleteByPlaylistIdAndContentId(
+            @Param("playlistId") UUID playlistId, @Param("contentId") UUID contentId);
 }

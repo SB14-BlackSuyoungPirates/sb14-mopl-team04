@@ -4,10 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.sprint.mopl.content.domain.Content;
 import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.global.exception.errortype.CommonErrorType;
+import com.sprint.mopl.global.type.ContentType;
 import com.sprint.mopl.playlist.domain.exception.PlaylistErrorType;
 import com.sprint.mopl.user.domain.User;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -131,5 +134,33 @@ class PlaylistTest {
                 .isInstanceOf(MoplException.class)
                 .extracting("errorType")
                 .isEqualTo(PlaylistErrorType.PLAYLIST_FORBIDDEN);
+    }
+
+    @Test
+    @DisplayName("PlaylistContent.of는 플레이리스트와 콘텐츠가 모두 있어야 생성된다")
+    void playlistContentOf_validatesNonNull() {
+        User owner = userWithId(UUID.randomUUID(), "owner@mopl.test", "작성자");
+        Playlist playlist = Playlist.create(owner, "제목", "설명");
+        Content content =
+                Content.createManual(
+                        ContentType.movie,
+                        "인터스텔라",
+                        "우주 영화",
+                        "https://cdn.mopl.test/a.png",
+                        Set.of("SF"));
+
+        PlaylistContent mapping = PlaylistContent.of(playlist, content);
+        assertThat(mapping.getPlaylist()).isSameAs(playlist);
+        assertThat(mapping.getContent()).isSameAs(content);
+
+        assertThatThrownBy(() -> PlaylistContent.of(null, content))
+                .isInstanceOf(MoplException.class)
+                .extracting("errorType")
+                .isEqualTo(CommonErrorType.INVALID_REQUEST);
+
+        assertThatThrownBy(() -> PlaylistContent.of(playlist, null))
+                .isInstanceOf(MoplException.class)
+                .extracting("errorType")
+                .isEqualTo(CommonErrorType.INVALID_REQUEST);
     }
 }

@@ -21,11 +21,11 @@ public class NotificationWriter {
     private final NotificationJpaRepository notificationJpaRepository;
     private final EntityManager entityManager;
 
-    // 이미 받은 사용자를 빼고 저장한 뒤, 새로 저장한 개수를 반환
+    // 이미 받은 사용자를 빼고 저장한 뒤, 새로 저장한 알림을 반환
     @Transactional
-    public int saveNew(List<UUID> receiverIds, NotificationMessage message) {
+    public List<Notification> saveNew(List<UUID> receiverIds, NotificationMessage message) {
         if (receiverIds.isEmpty()) {
-            return 0;
+            return List.of();
         }
         Set<UUID> notifiedIds =
                 notificationJpaRepository.findNotifiedReceiverIds(message.eventId(), receiverIds);
@@ -36,7 +36,6 @@ public class NotificationWriter {
                         .map(receiverId -> entityManager.getReference(User.class, receiverId))
                         .map(receiver -> Notification.create(receiver, message))
                         .toList();
-        notificationJpaRepository.saveAllAndFlush(notifications);
-        return notifications.size();
+        return notificationJpaRepository.saveAllAndFlush(notifications);
     }
 }

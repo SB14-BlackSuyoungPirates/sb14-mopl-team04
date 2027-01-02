@@ -3,7 +3,10 @@ package com.sprint.mopl.notification.application;
 import com.sprint.mopl.global.exception.MoplException;
 import com.sprint.mopl.notification.adapter.persistence.NotificationJpaRepository;
 import com.sprint.mopl.notification.adapter.persistence.NotificationReceiverJpaRepository;
+import com.sprint.mopl.notification.adapter.web.dto.response.NotificationDto;
 import com.sprint.mopl.notification.application.provided.command.NotificationCommandUseCase;
+import com.sprint.mopl.notification.application.provided.sse.SseEventType;
+import com.sprint.mopl.notification.application.provided.sse.SseSendUseCase;
 import com.sprint.mopl.notification.domain.Notification;
 import com.sprint.mopl.notification.domain.NotificationMessage;
 import com.sprint.mopl.notification.domain.exception.NotificationErrorType;
@@ -34,6 +37,7 @@ public class NotificationCommandService implements NotificationCommandUseCase {
     private final NotificationReceiverJpaRepository receiverJpaRepository;
     private final NotificationWriter notificationWriter;
     private final NotificationJpaRepository notificationJpaRepository;
+    private final SseSendUseCase sseSendUseCase;
 
     @Override
     public void notifyUser(UUID receiverId, NotificationMessage message) {
@@ -143,9 +147,19 @@ public class NotificationCommandService implements NotificationCommandUseCase {
         return new SaveResult(saved, failed);
     }
 
+    // saveNew의 트랜잭션이 커밋된 뒤에 보내므로, 롤백된 알림이 화면에 뜨지 않음
+    private int save(List<UUID> receiverIds, NotificationMessage message) {
+        List<Notification> saved = saveWithRetry(receiverIds, message);
+        for (Notification notification : saved) {
+            NotificationDto dto = NotificationDto.from(notification);
+            sseSendUseCase.send(dto.receiverId(), SseEventType.NOTIFICATIONS, dto.id(), dto);
+        }
+        return saved.size();
+    }
+
     // 중복 확인과 저장 사이에 다른 서버가 같은 알림을 먼저 저장하면 유니크 제약에 걸림
     // 그때는 상대 트랜잭션이 이미 커밋된 뒤라, 한 번만 다시 하면 중복을 빼고 저장됨
-    private int save(List<UUID> receiverIds, NotificationMessage message) {
+    private List<Notification> saveWithRetry(List<UUID> receiverIds, NotificationMessage message) {
         try {
             return notificationWriter.saveNew(receiverIds, message);
         } catch (DataIntegrityViolationException e) {

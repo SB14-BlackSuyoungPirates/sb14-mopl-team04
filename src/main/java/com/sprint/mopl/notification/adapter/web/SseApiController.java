@@ -64,7 +64,7 @@ public class SseApiController {
                 .registerDeferredResultInterceptor(
                         emitter,
                         new DeferredResultProcessingInterceptor() {
-                            @Override // ← 추가
+                            @Override
                             public <T> void postProcess(
                                     NativeWebRequest webRequest,
                                     DeferredResult<T> result,

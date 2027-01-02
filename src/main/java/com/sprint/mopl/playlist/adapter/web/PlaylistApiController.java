@@ -10,6 +10,7 @@ import com.sprint.mopl.playlist.adapter.web.dto.request.PlaylistListRequest;
 import com.sprint.mopl.playlist.adapter.web.dto.request.PlaylistUpdateRequest;
 import com.sprint.mopl.playlist.adapter.web.dto.response.PlaylistDto;
 import com.sprint.mopl.playlist.application.provided.command.PlaylistCommandUseCase;
+import com.sprint.mopl.playlist.application.provided.command.PlaylistContentCommandUseCase;
 import com.sprint.mopl.playlist.application.provided.query.PlaylistQueryUseCase;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -41,6 +42,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PlaylistApiController {
 
     private final PlaylistCommandUseCase playlistCommandUseCase;
+    private final PlaylistContentCommandUseCase playlistContentCommandUseCase;
     private final PlaylistQueryUseCase playlistQueryUseCase;
 
     @PostMapping
@@ -86,6 +88,41 @@ public class PlaylistApiController {
             @AuthenticationPrincipal LoginUser loginUser, @PathVariable UUID playlistId) {
         playlistCommandUseCase.delete(requireLoginUserId(loginUser), playlistId);
         return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/{playlistId}/contents/{contentId}")
+    @Operation(summary = "플레이리스트 콘텐츠 추가", description = "플레이리스트에 콘텐츠를 추가하고 구독자 알림 이벤트를 발행합니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", description = "추가 성공"),
+        @ApiResponse(responseCode = "400", description = "이미 플레이리스트에 추가된 콘텐츠"),
+        @ApiResponse(responseCode = "401", description = "인증 필요"),
+        @ApiResponse(responseCode = "403", description = "플레이리스트 소유자가 아님"),
+        @ApiResponse(responseCode = "404", description = "플레이리스트 또는 콘텐츠를 찾을 수 없음")
+    })
+    public ResponseEntity<Void> addContent(
+            @AuthenticationPrincipal LoginUser loginUser,
+            @PathVariable UUID playlistId,
+            @PathVariable UUID contentId) {
+        playlistContentCommandUseCase.addContent(
+                requireLoginUserId(loginUser), playlistId, contentId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/{playlistId}/contents/{contentId}")
+    @Operation(summary = "플레이리스트 콘텐츠 삭제", description = "플레이리스트에서 특정 콘텐츠를 제거합니다.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "204", description = "삭제 성공"),
+        @ApiResponse(responseCode = "401", description = "인증 필요"),
+        @ApiResponse(responseCode = "403", description = "플레이리스트 소유자가 아님"),
+        @ApiResponse(responseCode = "404", description = "플레이리스트 또는 연결된 콘텐츠를 찾을 수 없음")
+    })
+    public ResponseEntity<Void> removeContent(
+            @AuthenticationPrincipal LoginUser loginUser,
+            @PathVariable UUID playlistId,
+            @PathVariable UUID contentId) {
+        playlistContentCommandUseCase.removeContent(
+                requireLoginUserId(loginUser), playlistId, contentId);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/{playlistId}")
